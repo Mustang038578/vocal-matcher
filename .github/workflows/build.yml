@@ -13,9 +13,9 @@ permissions:
 jobs:
   macos:
     name: macOS (Apple Silicon + Intel, VST3 + AU)
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Configure (universal binary, macOS 11+)
         run: >
@@ -54,7 +54,7 @@ jobs:
           cd dist && ditto -c -k --keepParent VocalMatcher-macOS VocalMatcher-macOS.zip
 
       - name: Upload build
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: VocalMatcher-macOS
           path: dist/VocalMatcher-macOS.zip
@@ -84,7 +84,7 @@ jobs:
     name: Linux (VST3 + test)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install dependencies
         run: |
           sudo apt-get update
@@ -98,7 +98,7 @@ jobs:
         run: |
           cd test-audio
           ../build/VocalMatchTest_artefacts/Release/VocalMatchTest match reference.flac my_vocal.flac out.wav
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: VocalMatcher-Linux-VST3
           path: build/VocalMatcher_artefacts/Release/VST3
