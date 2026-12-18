@@ -2,16 +2,44 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_formats/juce_audio_formats.h>
-#include "VocalAnalyzer.h"
-#include "VocalChain.h"
-#include "VocalMatch.h"
+#include "dsp/Engine.h"
+#include "core/Analysis.h"
+#include "core/Match.h"
+#include "core/Params.h"
+#include <optional>
 
-class VocalMatcherProcessor : public juce::AudioProcessor
+/** Display data for one analysed source (reference or your vocal). */
+struct SourceInfo
+{
+    bool loaded = false;      // features valid
+    bool analysing = false;
+    bool hasAudio = false;    // audio kept in memory (needed to match)
+    juce::String name, path, error;
+    std::array<float, 56> displayDb {};
+    float rmsDb = 0, crestDb = 0, lufs = 0;
+    bool lufsFinite = false;
+    juce::String keyText;     // "A minor (estimate, 72 %)"
+};
+
+struct MatchInfo
+{
+    bool valid = false;
+    vm::ParamSet before {}, proposed {};
+    int qualityBefore = 0, qualityAfter = 0;
+    std::array<int, 6> partsBefore {}, partsAfter {};
+    bool keyApplied = false;
+    juce::String keyText;
+    float intensityAtMatch = 100;
+};
+
+class VocalMatcherProcessor : public juce::AudioProcessor,
+                              private juce::Timer
 {
 public:
     VocalMatcherProcessor();
     ~VocalMatcherProcessor() override;
 
+    //==============================================================================
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
@@ -25,88 +53,166 @@ public:
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 3.0; }
+    double getTailLengthSeconds() const override { return 10.0; }
+    juce::AudioProcessorParameter* getBypassParameter() const override;
 
-    int getNumPrograms() override { return 1; }
-    int getCurrentProgram() override { return 0; }
-    void setCurrentProgram (int) override {}
-    const juce::String getProgramName (int) override { return {}; }
+    // Host programs = factory presets (medium variants)
+    int getNumPrograms() override { return vm::kNumPresets; }
+    int getCurrentProgram() override;
+    void setCurrentProgram (int) override;
+    const juce::String getProgramName (int) override;
     void changeProgramName (int, const juce::String&) override {}
 
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
     //==============================================================================
-    // Message-thread API used by the editor.
-    enum class Slot { reference, mine };
-    void analyseFileAsync (Slot slot, const juce::File& file);  // runs on a background thread
+    // Parameters (message thread)
+    juce::AudioProcessorValueTreeState apvts;
+    juce::RangedAudioParameter* param (int index) const { return params[(size_t) index]; }
+    float get (int index) const { return raw[(size_t) index]->load(); }
+    vm::ParamSet getParams() const;
+    /** Set values (host-notified). Skips locked params when respectLocks, and non-preset / song-dependent ones as asked. */
+    void setParams (const vm::ParamSet& values, bool respectLocks, bool presetParamsOnly, bool keepSongParams);
+    void setOne (int index, float value);
+    static juce::String paramId (int index) { return vm::kParams[index].id; }
+    static juce::String prettyChoice (int index, int choice);
+
+    // Undo / redo (snapshots of every parameter; host automation is not recorded)
+    void beginEdit (const juce::String& name);   // call before a user edit (gesture start / discrete action)
+    void endEdit();                              // call after; records the step if anything changed
+    bool canUndo() const { return ! undoStack.empty(); }
+    bool canRedo() const { return ! redoStack.empty(); }
+    juce::String undoName() const { return undoStack.empty() ? juce::String() : undoStack.back().name; }
+    juce::String redoName() const { return redoStack.empty() ? juce::String() : redoStack.back().name; }
+    void undo();
+    void redo();
+
+    // Presets
+    struct PresetState { juce::String id { "default-match" }, name { "Default Match" }; int variant = 1; bool dirty = false; bool user = false; };
+    PresetState preset;
+    void loadFactoryPreset (int index, int variant);
+    bool loadUserPreset (const juce::File& file, juce::String& error);
+    bool saveUserPreset (const juce::String& name, juce::String& error);
+    bool deleteUserPreset (const juce::File& file);
+    bool exportPreset (const juce::File& file) const;
+    bool importPreset (const juce::File& file, juce::String& error);
+    juce::Array<juce::File> getUserPresetFiles() const;
+    static juce::File userPresetDir();
+    void stepPreset (int delta);           // previous / next in menu order (favourites not included)
+    void setVariant (int variant);         // natural / medium / aggressive of the current factory preset
+    bool isFavourite (const juce::String& id) const { return favourites.contains (id); }
+    void toggleFavourite (const juce::String& id);
+    juce::StringArray getFavourites() const { return favourites; }
+
+    // A/B/C/D slots — restore everything and ignore locks (like the prototype)
+    int getActiveSlot() const { return activeSlot; }
+    bool slotUsed (int s) const { return slots[(size_t) s].has_value(); }
+    void switchSlot (int s);
+    void copyActiveSlotTo (int s);
+
+    // Locks protect parameters from presets and Match (never from the user's own edits)
+    vm::LockSet locks;
+    bool isModuleLocked (const juce::String& module) const;
+    void setModuleLocked (const juce::String& module, bool locked);
+    void toggleLock (int index) { locks.flip ((size_t) index); sendChangeMessageAsync(); }
+
+    // Module copy / paste
+    bool hasClipboard (const juce::String& module) const { return clipboardModule == module; }
+    void copyModule (const juce::String& module);
+    void pasteModule (const juce::String& module);
+    void resetModule (const juce::String& module);   // back to the loaded preset's values for that module
+
+    // Reference / your vocal
+    enum class Source { reference, target };
+    void loadSourceFile (Source s, const juce::File& file);
+    void clearSource (Source s);
     void startLearning();
     void stopLearning();
     bool isLearning() const { return learning.load(); }
-    double learnedSeconds() const;
-    void drainLearnFifo();                                       // call regularly from a timer while learning
+    double learnedSeconds() const { return (double) learnedSamples.load() / juce::jmax (1.0, currentSampleRate); }
+    const SourceInfo& getSource (Source s) const { return s == Source::reference ? refInfo : tgtInfo; }
 
-    bool canMatch() const { return referenceProfile.valid && mineProfile.valid && ! matching.load(); }
-    bool startMatch();                                           // analyses in the background, then writes the parameters
+    // Match
+    bool canMatch() const { return refAudio != nullptr && tgtAudio != nullptr && ! matching.load(); }
+    void startMatch();
+    void cancelMatch() { abortMatch.store (true); }
     bool isMatching() const { return matching.load(); }
+    float matchProgress() const { return progress.load(); }
+    juce::String matchLabel() const { const juce::ScopedLock sl (labelLock); return progressLabel; }
+    const MatchInfo& getLastMatch() const { return lastMatch; }
+    /** Re-blend the last match at a new intensity (no re-render; quality shown is from match time). */
+    void applyIntensity();
 
-    const VocalProfile& getReferenceProfile() const { return referenceProfile; }
-    const VocalProfile& getMineProfile() const { return mineProfile; }
-    juce::String getReferenceName() const { return referenceName; }
-    juce::String getMineName() const { return mineName; }
-    juce::String getSummary() const { return summary; }
-    const std::vector<float>& getTargetCurve() const { return targetCurve; }
-    juce::String getStatus() const { const juce::ScopedLock sl (statusLock); return status; }
-    ChainSettings getSettingsFromParams() const;
-    float getCompGr() const { return compGr.load(); }
-    float getDeEssGr() const { return deGr.load(); }
+    // Status line + change notifications for the editor
+    juce::String getStatus() const { return status; }
+    juce::ChangeBroadcaster changes;
+    void sendChangeMessageAsync() { changes.sendChangeMessage(); }
 
-    juce::AudioProcessorValueTreeState apvts;
-    juce::ChangeBroadcaster stateChanged;  // fired (message thread) when analysis/match info changes
+    // Real-time read-outs
+    vm::Engine& getEngine() { return engine; }
+    double getSampleRateHz() const { return currentSampleRate; }
+    double getHostTempo() const { return hostTempo.load(); }
 
-    static juce::String eqParamId (int band) { return "eq" + juce::String (band); }
+    // Editor UI state (saved with the session)
+    int uiPage = 0;                     // 0 = VOICE, 1 = SPACE
+    int uiWidth = 0;
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
-    void setStatus (const juce::String&);
-    void notifyStateChanged();
+    void timerCallback() override;
+    void setStatus (const juce::String& s) { status = s; sendChangeMessageAsync(); }
+    void analyseInBackground (Source s, std::shared_ptr<vm::AudioData> audio, const juce::String& name, const juce::String& path);
+    void markDirtyIfUserEdit();
+    juce::ValueTree paramsToTree (const vm::ParamSet& p, const juce::String& type) const;
+    vm::ParamSet treeToParams (const juce::ValueTree& t, const vm::ParamSet& fallback) const;
+    juce::var presetToVar (const juce::String& name) const;
+    void loadGlobalSettings();
+    void saveGlobalSettings() const;
+    void loadPresetValues (const vm::ParamSet& values);
 
-    VocalChain chain;
+    std::vector<juce::RangedAudioParameter*> params;
+    std::vector<std::atomic<float>*> raw;
+    vm::Engine engine;
     double currentSampleRate = 44100.0;
+    std::atomic<double> hostTempo { 0.0 };
+    std::vector<float> paramBlock;
 
-    void applyMatchResult (const MatchResult&);
+    // undo
+    struct Step { juce::String name; vm::ParamSet values; };
+    std::vector<Step> undoStack, redoStack;
+    std::optional<Step> pendingEdit;
+    int editDepth = 0;
 
-    VocalProfile referenceProfile, mineProfile;
-    // My vocal's audio (mono, up to 60 s), used to refine the match in a closed loop.
-    std::shared_ptr<juce::AudioBuffer<float>> mineAudio;
-    double mineAudioRate = 44100.0;
-    std::vector<float> learnedAudio;
-    std::atomic<bool> matching { false };
-    bool autoMatchForTest = false;
-    juce::String referenceName, mineName, summary;
-    std::vector<float> targetCurve;
-    juce::String status { "Load a reference vocal, then load or learn your own vocal." };
-    juce::CriticalSection statusLock;
+    vm::ParamSet presetBaseline {};    // values of the loaded preset (for dirty flag / module reset)
+    juce::StringArray favourites;
+    std::array<std::optional<vm::ParamSet>, 4> slots;
+    std::array<PresetState, 4> slotPresets;     // preset name / variant shown with each slot (like the prototype)
+    int activeSlot = 0;
+    juce::String clipboardModule;
+    std::map<int, float> clipboard;
 
-    // learning from playback
+    SourceInfo refInfo, tgtInfo;
+    std::shared_ptr<vm::AudioData> refAudio, tgtAudio;
+
+    // learn from playback (audio thread -> FIFO -> message thread)
     std::atomic<bool> learning { false };
+    std::atomic<long long> learnedSamples { 0 };
     juce::AbstractFifo learnFifo { 1 << 18 };
     std::vector<float> learnBuffer;
-    std::unique_ptr<VocalAnalyzer> learnAnalyzer;
+    std::vector<float> learned;
 
-    juce::ThreadPool analysisPool { 1 };
+    // match
+    std::atomic<bool> matching { false }, abortMatch { false };
+    std::atomic<float> progress { 0.0f };
+    juce::String progressLabel;
+    juce::CriticalSection labelLock;
+    MatchInfo lastMatch;
+
+    juce::String status { "Load a reference vocal and your vocal, then press MATCH." };
+    juce::ThreadPool pool { juce::ThreadPoolOptions{}.withThreadName ("VocalMatcher analysis").withNumberOfThreads (1) };
     std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>> (true);
-    std::atomic<float> compGr { 0.0f }, deGr { 0.0f };
-
-    // cached parameter pointers
-    std::atomic<float>* pAmount = nullptr;
-    std::atomic<float>* pEqOn = nullptr;
-    std::array<std::atomic<float>*, kNumEqBands> pEq {};
-    std::atomic<float> *pDeOn = nullptr, *pDeThr = nullptr, *pDeRatio = nullptr;
-    std::atomic<float> *pCompOn = nullptr, *pCompThr = nullptr, *pCompRatio = nullptr, *pCompAtk = nullptr,
-                       *pCompRel = nullptr, *pCompMakeup = nullptr;
-    std::atomic<float> *pRevOn = nullptr, *pRevSize = nullptr, *pRevDamp = nullptr, *pRevWet = nullptr;
-    std::atomic<float>* pOut = nullptr;
+    bool autoTestMatch = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalMatcherProcessor)
 };

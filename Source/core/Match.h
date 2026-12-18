@@ -1,0 +1,45 @@
+// One-click match — port of prototype/js/match.js. Closed loop: propose parameters, render the
+// user's vocal through the real chain (the same Engine the plugin runs), re-measure, refine.
+#pragma once
+#include "Analysis.h"
+#include "Params.h"
+#include <atomic>
+#include <functional>
+#include <string>
+
+namespace vm
+{
+struct Quality
+{
+    int score = 0;
+    std::array<int, 6> parts {};          // tonal, centroid, sibilance, crest, dynamics, loudness
+    std::array<double, 6> distances {};
+};
+extern const char* const kQualityMetricNames[6];
+
+Quality quality (const Features& ref, const Features& out);
+
+/** Render through the full chain offline. Output is stereo and time-aligned with the input. */
+AudioData renderOffline (const AudioData& input, const ParamSet& params, double* peakDbOut = nullptr, double* maxGrDbOut = nullptr);
+
+/** Static EQ curve (dB) of the EQ module at the given frequencies (dsp.js eqCurveDb). */
+std::vector<double> eqCurveDb (const ParamSet& p, double fs, const std::vector<double>& freqs);
+
+struct MatchResult
+{
+    bool ok = false;
+    std::string error;
+    ParamSet params {}, proposed {};
+    Quality before, after;
+    bool keyApplied = false;
+    KeyEstimate keyEstimate;
+    Features refFeatures, tgtFeatures, outFeatures;
+    double peakDb = 0, maxGainReductionDb = 0;
+};
+
+using ProgressFn = std::function<void (double fraction, const std::string& label)>;
+
+MatchResult runMatch (const AudioData& ref, const AudioData& tgt, const ParamSet& current, const LockSet& locks,
+                      double intensity, ProgressFn progress = {}, const std::atomic<bool>* abort = nullptr,
+                      int iterations = 4);
+} // namespace vm

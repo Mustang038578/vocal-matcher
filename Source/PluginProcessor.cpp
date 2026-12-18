@@ -1,410 +1,992 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include <map>
 
-using APF = juce::AudioParameterFloat;
-using APB = juce::AudioParameterBool;
-using Range = juce::NormalisableRange<float>;
+using namespace vm;
+
+namespace
+{
+const char* const kScaleLabels[] = { "Major", "Minor", "Chromatic", "Dorian", "Phrygian", "Major Pentatonic", "Minor Pentatonic", "Blues", "Arabic", "Custom" };
+constexpr int kMaxUndo = 100;
+constexpr double kKeepSeconds = 60.0;  // the analysis and the match only use the first minute
+
+bool isSkewedFloat (const ParamDef& d)
+{
+    const std::string f = d.fmt, id = d.id;
+    return (f == "hz" && d.min > 0) || id == "comp.release" || id == "comp.attack";
+}
+
+/** Host-visible name: module prefix unless the label already names the module ("EQ Low", "Reverb Mix"). */
+juce::String hostName (int i)
+{
+    static const std::map<std::string, juce::String> mod { { "autotune", "Auto-Tune" }, { "shifter", "Shifter" }, { "eq", "EQ" },
+        { "deess", "De-ess" }, { "comp", "Comp" }, { "sat", "Sat" }, { "double", "Doubler" }, { "chorus", "Chorus" },
+        { "delay", "Delay" }, { "reverb", "Reverb" }, { "global", "" } };
+    const juce::String label = kParams[i].label;
+    const auto it = mod.find (kParams[i].module);
+    const juce::String m = it != mod.end() ? it->second : juce::String();
+    if (m.isEmpty() || label.startsWithIgnoreCase (m) || label.startsWithIgnoreCase (m.substring (0, 3))) return label;
+    return m + " " + label;
+}
+
+juce::String sliceName (const juce::String& s) { return s.length() > 60 ? s.substring (0, 57) + "..." : s; }
+
+/** Prototype JSON value -> table value (choices by name, bools, numbers). */
+std::optional<float> jsonToValue (int index, const juce::var& v)
+{
+    const ParamDef& d = kParams[index];
+    if (d.type == PType::Bool)
+    {
+        if (v.isBool()) return (bool) v ? 1.0f : 0.0f;
+        if (v.isInt() || v.isDouble()) return (double) v > 0.5 ? 1.0f : 0.0f;
+        if (v.isString()) { const auto s = v.toString().toLowerCase(); if (s == "true" || s == "on") return 1.0f; if (s == "false" || s == "off") return 0.0f; }
+        return {};
+    }
+    if (d.type == PType::Choice)
+    {
+        if (v.isString())
+            for (int c = 0; c < d.numChoices; ++c)
+                if (v.toString().equalsIgnoreCase (d.choices[c])) return (float) c;
+        if (v.isInt() || v.isDouble())
+        {
+            // numeric choices (bit depth): nearest; ties go to the higher value like params.js
+            int best = -1;
+            double bestD = 1e9;
+            for (int c = 0; c < d.numChoices; ++c)
+            {
+                const double cv = juce::String (d.choices[c]).getDoubleValue();
+                const double dd = std::abs (cv - (double) v);
+                if (dd <= bestD) { bestD = dd; best = c; }
+            }
+            if (best >= 0) return (float) best;
+        }
+        return {};
+    }
+    if (v.isInt() || v.isDouble() || v.isInt64()) return sanitize (index, (double) v);
+    if (v.isString() && v.toString().containsAnyOf ("0123456789")) return sanitize (index, v.toString().getDoubleValue());
+    return {};
+}
+
+juce::var valueToJson (int index, float v)
+{
+    const ParamDef& d = kParams[index];
+    if (d.type == PType::Bool) return v > 0.5f;
+    if (d.type == PType::Choice)
+    {
+        const juce::String c = d.choices[juce::jlimit (0, d.numChoices - 1, (int) v)];
+        if (c.containsOnly ("0123456789")) return c.getIntValue();   // bit depth is numeric in the prototype
+        return c;
+    }
+    if (d.type == PType::Int || d.type == PType::Mask) return (int) v;
+    return (double) v;
+}
+} // namespace
+
+//==============================================================================
+juce::String VocalMatcherProcessor::prettyChoice (int index, int c)
+{
+    const ParamDef& d = kParams[index];
+    if (d.type != PType::Choice) return {};
+    c = juce::jlimit (0, d.numChoices - 1, c);
+    const juce::String id = d.id;
+    if (id == "autotune.scale") return kScaleLabels[c];
+    if (id == "shifter.bitDepth") return juce::String (d.choices[c]) + " bit";
+    if (id == "sat.character" || id == "shifter.character")
+    {
+        juce::String s (d.choices[c]);
+        return s.substring (0, 1).toUpperCase() + s.substring (1);
+    }
+    return d.choices[c];
+}
 
 juce::AudioProcessorValueTreeState::ParameterLayout VocalMatcherProcessor::createLayout()
 {
-    juce::AudioProcessorValueTreeState::ParameterLayout l;
-    auto db = juce::AudioParameterFloatAttributes().withLabel ("dB");
-    auto ms = juce::AudioParameterFloatAttributes().withLabel ("ms");
-
-    l.add (std::make_unique<APF> (juce::ParameterID { "amount", 1 }, "Match Amount", Range (0.0f, 100.0f, 1.0f), 100.0f,
-                                  juce::AudioParameterFloatAttributes().withLabel ("%")));
-    l.add (std::make_unique<APB> (juce::ParameterID { "eqOn", 1 }, "EQ On", true));
-    for (int b = 0; b < kNumEqBands; ++b)
+    juce::AudioProcessorValueTreeState::ParameterLayout layout;
+    for (int i = 0; i < kNumParams; ++i)
     {
-        const float f = eqBandFreq (b);
-        const auto name = "EQ " + (f >= 1000.0f ? juce::String (f / 1000.0f, 1) + " kHz" : juce::String ((int) f) + " Hz");
-        l.add (std::make_unique<APF> (juce::ParameterID { eqParamId (b), 1 }, name, Range (-12.0f, 12.0f, 0.1f), 0.0f, db));
+        const ParamDef& d = kParams[i];
+        const juce::ParameterID pid { d.id, 2 };
+        const juce::String name = hostName (i);
+        auto toText = [i] (float v, int) { return juce::String (formatValue (i, v)); };
+        auto fromText = [i] (const juce::String& t)
+        {
+            double v = t.retainCharacters ("-+.0123456789").getDoubleValue();
+            if (t.containsIgnoreCase ("k") && std::string (kParams[i].fmt) == "hz") v *= 1000.0;
+            return (float) v;
+        };
+        switch (d.type)
+        {
+            case PType::Float:
+            {
+                juce::NormalisableRange<float> r (d.min, d.max);
+                if (isSkewedFloat (d)) r.setSkewForCentre (std::sqrt (d.min * d.max));
+                layout.add (std::make_unique<juce::AudioParameterFloat> (pid, name, r, d.def,
+                    juce::AudioParameterFloatAttributes().withStringFromValueFunction (toText).withValueFromStringFunction (fromText)));
+                break;
+            }
+            case PType::Int:
+            case PType::Mask:
+                layout.add (std::make_unique<juce::AudioParameterInt> (pid, name, (int) d.min, (int) d.max, (int) d.def,
+                    juce::AudioParameterIntAttributes().withStringFromValueFunction ([i] (int v, int) { return juce::String (formatValue (i, v)); })));
+                break;
+            case PType::Bool:
+                layout.add (std::make_unique<juce::AudioParameterBool> (pid, name, d.def > 0.5f));
+                break;
+            case PType::Choice:
+            {
+                juce::StringArray labels;
+                for (int c = 0; c < d.numChoices; ++c) labels.add (prettyChoice (i, c));
+                layout.add (std::make_unique<juce::AudioParameterChoice> (pid, name, labels, (int) d.def));
+                break;
+            }
+        }
     }
-    l.add (std::make_unique<APB> (juce::ParameterID { "deOn", 1 }, "De-esser On", true));
-    l.add (std::make_unique<APF> (juce::ParameterID { "deThr", 1 }, "De-esser Threshold", Range (-80.0f, 0.0f, 0.1f), -20.0f, db));
-    l.add (std::make_unique<APF> (juce::ParameterID { "deRatio", 1 }, "De-esser Ratio", Range (1.0f, 20.0f, 0.1f, 0.4f), 1.0f));
-    l.add (std::make_unique<APB> (juce::ParameterID { "compOn", 1 }, "Compressor On", true));
-    l.add (std::make_unique<APF> (juce::ParameterID { "compThr", 1 }, "Comp Threshold", Range (-60.0f, 0.0f, 0.1f), -20.0f, db));
-    l.add (std::make_unique<APF> (juce::ParameterID { "compRatio", 1 }, "Comp Ratio", Range (1.0f, 20.0f, 0.1f, 0.4f), 1.0f));
-    l.add (std::make_unique<APF> (juce::ParameterID { "compAtk", 1 }, "Comp Attack", Range (0.5f, 100.0f, 0.1f, 0.4f), 5.0f, ms));
-    l.add (std::make_unique<APF> (juce::ParameterID { "compRel", 1 }, "Comp Release", Range (10.0f, 1000.0f, 1.0f, 0.4f), 80.0f, ms));
-    l.add (std::make_unique<APF> (juce::ParameterID { "compMakeup", 1 }, "Comp Makeup", Range (0.0f, 24.0f, 0.1f), 0.0f, db));
-    l.add (std::make_unique<APB> (juce::ParameterID { "revOn", 1 }, "Reverb On", true));
-    l.add (std::make_unique<APF> (juce::ParameterID { "revSize", 1 }, "Reverb Size", Range (0.0f, 1.0f, 0.01f), 0.5f));
-    l.add (std::make_unique<APF> (juce::ParameterID { "revDamp", 1 }, "Reverb Damping", Range (0.0f, 1.0f, 0.01f), 0.5f));
-    l.add (std::make_unique<APF> (juce::ParameterID { "revWet", 1 }, "Reverb Mix", Range (0.0f, 100.0f, 1.0f), 0.0f,
-                                  juce::AudioParameterFloatAttributes().withLabel ("%")));
-    l.add (std::make_unique<APF> (juce::ParameterID { "out", 1 }, "Output", Range (-24.0f, 24.0f, 0.1f), 0.0f, db));
-    return l;
+    return layout;
 }
 
 VocalMatcherProcessor::VocalMatcherProcessor()
     : AudioProcessor (BusesProperties()
                           .withInput ("Input", juce::AudioChannelSet::stereo(), true)
                           .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
-      apvts (*this, nullptr, "VocalMatcher", createLayout())
+      apvts (*this, nullptr, "PARAMS", createLayout())
 {
-    pAmount = apvts.getRawParameterValue ("amount");
-    pEqOn = apvts.getRawParameterValue ("eqOn");
-    for (int b = 0; b < kNumEqBands; ++b)
-        pEq[(size_t) b] = apvts.getRawParameterValue (eqParamId (b));
-    pDeOn = apvts.getRawParameterValue ("deOn");
-    pDeThr = apvts.getRawParameterValue ("deThr");
-    pDeRatio = apvts.getRawParameterValue ("deRatio");
-    pCompOn = apvts.getRawParameterValue ("compOn");
-    pCompThr = apvts.getRawParameterValue ("compThr");
-    pCompRatio = apvts.getRawParameterValue ("compRatio");
-    pCompAtk = apvts.getRawParameterValue ("compAtk");
-    pCompRel = apvts.getRawParameterValue ("compRel");
-    pCompMakeup = apvts.getRawParameterValue ("compMakeup");
-    pRevOn = apvts.getRawParameterValue ("revOn");
-    pRevSize = apvts.getRawParameterValue ("revSize");
-    pRevDamp = apvts.getRawParameterValue ("revDamp");
-    pRevWet = apvts.getRawParameterValue ("revWet");
-    pOut = apvts.getRawParameterValue ("out");
-    learnBuffer.resize ((size_t) learnFifo.getTotalSize());
-
-    // Test hook (Standalone only): VOCALMATCHER_TEST_REF / VOCALMATCHER_TEST_MINE load two files and press Match.
-    const auto testRef = juce::SystemStats::getEnvironmentVariable ("VOCALMATCHER_TEST_REF", {});
-    const auto testMine = juce::SystemStats::getEnvironmentVariable ("VOCALMATCHER_TEST_MINE", {});
-    if (wrapperType == wrapperType_Standalone && testRef.isNotEmpty() && testMine.isNotEmpty())
+    for (int i = 0; i < kNumParams; ++i)
     {
-        autoMatchForTest = true;
-        juce::MessageManager::callAsync ([this, testRef, testMine, aliveFlag = alive]
+        params.push_back (apvts.getParameter (kParams[i].id));
+        raw.push_back (apvts.getRawParameterValue (kParams[i].id));
+        jassert (params.back() != nullptr && raw.back() != nullptr);
+    }
+    paramBlock.assign ((size_t) kNumParams, 0.0f);
+    learnBuffer.resize ((size_t) learnFifo.getTotalSize());
+    loadGlobalSettings();
+
+    // Start on the Default Match preset (the prototype's default)
+    const int dm = presetIndexById ("default-match");
+    setParams (presetValues (dm, 1, getParams(), {}), false, true, true);
+    presetBaseline = getParams();
+
+    engine.prepare (44100.0, 512);
+    setLatencySamples (engine.getLatencySamples());
+    startTimerHz (30);
+
+    // Test hook (Standalone): VOCALMATCHER_TEST_REF / VOCALMATCHER_TEST_TARGET load two files and press Match.
+    const auto testRef = juce::SystemStats::getEnvironmentVariable ("VOCALMATCHER_TEST_REF", {});
+    const auto testTgt = juce::SystemStats::getEnvironmentVariable ("VOCALMATCHER_TEST_TARGET", {});
+    if (testRef.isNotEmpty() && testTgt.isNotEmpty())
+    {
+        autoTestMatch = true;
+        juce::MessageManager::callAsync ([this, testRef, testTgt, a = alive]
         {
-            if (! aliveFlag->load())
-                return;
-            analyseFileAsync (Slot::reference, juce::File (testRef));
-            analyseFileAsync (Slot::mine, juce::File (testMine));
+            if (! a->load()) return;
+            loadSourceFile (Source::reference, juce::File (testRef));
+            loadSourceFile (Source::target, juce::File (testTgt));
         });
     }
 }
 
 VocalMatcherProcessor::~VocalMatcherProcessor()
 {
+    stopTimer();
     alive->store (false);
-    analysisPool.removeAllJobs (true, 10000);
+    abortMatch.store (true);
+    pool.removeAllJobs (true, 20000);
 }
+
+juce::AudioProcessorParameter* VocalMatcherProcessor::getBypassParameter() const { return params[(size_t) global_bypass]; }
 
 bool VocalMatcherProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
-    const auto out = layouts.getMainOutputChannelSet();
-    if (out != juce::AudioChannelSet::mono() && out != juce::AudioChannelSet::stereo())
-        return false;
-    return layouts.getMainInputChannelSet() == out;
+    const auto in = layouts.getMainInputChannelSet(), out = layouts.getMainOutputChannelSet();
+    if (out != juce::AudioChannelSet::mono() && out != juce::AudioChannelSet::stereo()) return false;
+    if (in == out) return true;
+    return in == juce::AudioChannelSet::mono() && out == juce::AudioChannelSet::stereo();
 }
 
 void VocalMatcherProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     currentSampleRate = sampleRate;
-    chain.prepare (sampleRate, samplesPerBlock, getTotalNumOutputChannels());
-    chain.setSettings (getSettingsFromParams());
-}
-
-ChainSettings VocalMatcherProcessor::getSettingsFromParams() const
-{
-    ChainSettings s;
-    s.amount = pAmount->load() / 100.0f;
-    s.eqOn = pEqOn->load() > 0.5f;
-    for (int b = 0; b < kNumEqBands; ++b)
-        s.eqGainDb[(size_t) b] = pEq[(size_t) b]->load();
-    s.deOn = pDeOn->load() > 0.5f;
-    s.deThrDb = pDeThr->load();
-    s.deRatio = pDeRatio->load();
-    s.compOn = pCompOn->load() > 0.5f;
-    s.compThrDb = pCompThr->load();
-    s.compRatio = pCompRatio->load();
-    s.compAttackMs = pCompAtk->load();
-    s.compReleaseMs = pCompRel->load();
-    s.compMakeupDb = pCompMakeup->load();
-    s.revOn = pRevOn->load() > 0.5f;
-    s.revSize = pRevSize->load();
-    s.revDamping = pRevDamp->load();
-    s.revWet = pRevWet->load() / 100.0f;
-    s.outputDb = pOut->load();
-    return s;
+    engine.prepare (sampleRate, samplesPerBlock);
+    engine.snapParams (getParams().data());
+    setLatencySamples (engine.getLatencySamples());
 }
 
 void VocalMatcherProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
-    for (auto i = getTotalNumInputChannels(); i < getTotalNumOutputChannels(); ++i)
-        buffer.clear (i, 0, buffer.getNumSamples());
+    const int numIn = getTotalNumInputChannels(), numOut = getTotalNumOutputChannels();
+    const int n = buffer.getNumSamples();
+    if (numIn == 1 && numOut == 2) buffer.copyFrom (1, 0, buffer, 0, 0, n);
+    else for (int c = numIn; c < numOut; ++c) buffer.clear (c, 0, n);
 
-    // Capture the dry input for "learn from playback".
+    if (auto* ph = getPlayHead())
+        if (auto pos = ph->getPosition())
+            if (auto bpm = pos->getBpm()) hostTempo.store (*bpm);
+
     if (learning.load())
     {
-        const int n = buffer.getNumSamples();
-        const int chans = juce::jmax (1, getTotalNumInputChannels());
-        auto scope = learnFifo.write (n);
-        auto writeRange = [&] (int dst, int size, int srcOffset)
+        const int chans = juce::jmax (1, juce::jmin (numIn, 2));
+        const auto scope = learnFifo.write (n);
+        auto put = [&] (int dst, int size, int srcOff)
         {
             for (int i = 0; i < size; ++i)
             {
-                float s = 0.0f;
-                for (int c = 0; c < chans; ++c)
-                    s += buffer.getSample (c, srcOffset + i);
+                float s = 0;
+                for (int c = 0; c < chans; ++c) s += buffer.getSample (c, srcOff + i);
                 learnBuffer[(size_t) (dst + i)] = s / (float) chans;
             }
         };
-        writeRange (scope.startIndex1, scope.blockSize1, 0);
-        writeRange (scope.startIndex2, scope.blockSize2, scope.blockSize1);
+        put (scope.startIndex1, scope.blockSize1, 0);
+        put (scope.startIndex2, scope.blockSize2, scope.blockSize1);
     }
 
-    chain.setSettings (getSettingsFromParams());
-    chain.process (buffer);
-    compGr.store (chain.getCompGainReductionDb());
-    deGr.store (chain.getDeEssGainReductionDb());
+    for (int i = 0; i < kNumParams; ++i) paramBlock[(size_t) i] = raw[(size_t) i]->load (std::memory_order_relaxed);
+    engine.process (buffer.getArrayOfWritePointers(), juce::jmin (2, numOut), n, paramBlock.data(), hostTempo.load());
 }
 
 //==============================================================================
-void VocalMatcherProcessor::setStatus (const juce::String& s)
+ParamSet VocalMatcherProcessor::getParams() const
 {
-    const juce::ScopedLock sl (statusLock);
-    status = s;
+    ParamSet p {};
+    for (int i = 0; i < kNumParams; ++i) p[(size_t) i] = raw[(size_t) i]->load();
+    return p;
 }
 
-void VocalMatcherProcessor::notifyStateChanged()
+void VocalMatcherProcessor::setOne (int i, float v)
 {
-    stateChanged.sendChangeMessage();
+    auto* p = params[(size_t) i];
+    const float norm = p->convertTo0to1 (v);
+    if (std::abs (p->getValue() - norm) < 1e-7f && std::abs (raw[(size_t) i]->load() - v) < 1e-6f) return;
+    p->beginChangeGesture();
+    p->setValueNotifyingHost (norm);
+    p->endChangeGesture();
 }
 
-void VocalMatcherProcessor::analyseFileAsync (Slot slot, const juce::File& file)
+void VocalMatcherProcessor::setParams (const ParamSet& values, bool respectLocks, bool presetParamsOnly, bool keepSongParams)
 {
-    setStatus ("Analysing " + file.getFileName() + "...");
-    notifyStateChanged();
+    for (int i = 0; i < kNumParams; ++i)
+    {
+        if (respectLocks && locks.test ((size_t) i)) continue;
+        if (presetParamsOnly && ! kParams[i].preset) continue;
+        if (keepSongParams && kParams[i].songDependent) continue;
+        setOne (i, values[(size_t) i]);
+    }
+}
 
-    analysisPool.addJob ([this, slot, file, aliveFlag = alive]
+//==============================================================================
+void VocalMatcherProcessor::beginEdit (const juce::String& name)
+{
+    if (editDepth++ == 0) pendingEdit = Step { name, getParams() };
+}
+
+void VocalMatcherProcessor::endEdit()
+{
+    if (editDepth == 0) return;
+    if (--editDepth > 0 || ! pendingEdit) return;
+    if (getParams() != pendingEdit->values)
+    {
+        undoStack.push_back (*pendingEdit);
+        if ((int) undoStack.size() > kMaxUndo) undoStack.erase (undoStack.begin());
+        redoStack.clear();
+    }
+    pendingEdit.reset();
+    markDirtyIfUserEdit();
+    sendChangeMessageAsync();
+}
+
+void VocalMatcherProcessor::loadPresetValues (const ParamSet& values)
+{
+    // restore every parameter except the session ones (bypass, match intensity)
+    for (int i = 0; i < kNumParams; ++i)
+        if (i != global_bypass && i != global_intensity) setOne (i, values[(size_t) i]);
+}
+
+void VocalMatcherProcessor::undo()
+{
+    if (undoStack.empty()) return;
+    const Step s = undoStack.back();
+    undoStack.pop_back();
+    redoStack.push_back ({ s.name, getParams() });
+    loadPresetValues (s.values);
+    markDirtyIfUserEdit();
+    setStatus ("Undo: " + s.name);
+}
+
+void VocalMatcherProcessor::redo()
+{
+    if (redoStack.empty()) return;
+    const Step s = redoStack.back();
+    redoStack.pop_back();
+    undoStack.push_back ({ s.name, getParams() });
+    loadPresetValues (s.values);
+    markDirtyIfUserEdit();
+    setStatus ("Redo: " + s.name);
+}
+
+void VocalMatcherProcessor::markDirtyIfUserEdit()
+{
+    const ParamSet cur = getParams();
+    bool dirty = false;
+    for (int i = 0; i < kNumParams && ! dirty; ++i)
+        if (kParams[i].preset && ! kParams[i].songDependent && std::abs (cur[(size_t) i] - presetBaseline[(size_t) i]) > 1e-5f) dirty = true;
+    if (dirty != preset.dirty) { preset.dirty = dirty; sendChangeMessageAsync(); }
+}
+
+//==============================================================================
+// Presets
+juce::File VocalMatcherProcessor::userPresetDir()
+{
+    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+        .getChildFile ("VocalMatcher").getChildFile ("Presets");
+}
+
+juce::Array<juce::File> VocalMatcherProcessor::getUserPresetFiles() const
+{
+    auto files = userPresetDir().findChildFiles (juce::File::findFiles, false, "*.vmpreset");
+    files.sort();
+    return files;
+}
+
+void VocalMatcherProcessor::loadFactoryPreset (int index, int variant)
+{
+    if (index < 0 || index >= kNumPresets) return;
+    variant = juce::jlimit (0, 2, variant);
+    beginEdit ("Load " + juce::String (kPresets[index].name));
+    setParams (presetValues (index, variant, getParams(), locks), true, true, true);
+    endEdit();
+    preset = { kPresets[index].id, kPresets[index].name, variant, false, false };
+    presetBaseline = getParams();
+    lastMatch.valid = false;
+    markDirtyIfUserEdit();
+    setStatus ("Loaded " + preset.name + " (" + kVariantNames[variant] + ")" + (locks.any() ? " - locked parameters kept" : ""));
+}
+
+void VocalMatcherProcessor::setVariant (int variant)
+{
+    if (preset.user) return;
+    const int idx = presetIndexById (preset.id.toStdString());
+    if (idx >= 0) loadFactoryPreset (idx, variant);
+}
+
+bool VocalMatcherProcessor::loadUserPreset (const juce::File& file, juce::String& error)
+{
+    const auto json = juce::JSON::parse (file);
+    auto* obj = json.getDynamicObject();
+    if (obj == nullptr || ! obj->hasProperty ("params")) { error = file.getFileName() + " is not a Vocal Matcher preset."; return false; }
+    auto* po = obj->getProperty ("params").getDynamicObject();
+    if (po == nullptr) { error = file.getFileName() + " has no parameters."; return false; }
+    // Params a preset does not list fall back to their default (no leftovers), like the prototype.
+    ParamSet vals = getParams();
+    for (int i = 0; i < kNumParams; ++i)
+        if (kParams[i].preset && ! kParams[i].songDependent) vals[(size_t) i] = kParams[i].def;
+    int found = 0;
+    for (auto& prop : po->getProperties())
+    {
+        const int idx = paramIndex (prop.name.toString().toStdString());
+        if (idx < 0) continue;
+        if (auto v = jsonToValue (idx, prop.value)) { vals[(size_t) idx] = *v; ++found; }
+    }
+    if (found == 0) { error = file.getFileName() + " contains no known parameters."; return false; }
+    const juce::String name = obj->hasProperty ("name") ? obj->getProperty ("name").toString() : file.getFileNameWithoutExtension();
+    beginEdit ("Load " + name);
+    setParams (vals, true, true, true);
+    endEdit();
+    preset = { "user:" + file.getFileName(), name, 1, false, true };
+    presetBaseline = getParams();
+    lastMatch.valid = false;
+    markDirtyIfUserEdit();
+    setStatus ("Loaded user preset " + name);
+    return true;
+}
+
+juce::var VocalMatcherProcessor::presetToVar (const juce::String& name) const
+{
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("name", name);
+    o->setProperty ("category", "User");
+    o->setProperty ("schema", kParamSchemaVersion);
+    o->setProperty ("version", 1);
+    o->setProperty ("app", "Vocal Matcher plugin " + juce::String (JucePlugin_VersionString));
+    auto* p = new juce::DynamicObject();
+    const ParamSet cur = getParams();
+    for (int i = 0; i < kNumParams; ++i)
+        if (kParams[i].preset) p->setProperty (kParams[i].id, valueToJson (i, cur[(size_t) i]));
+    o->setProperty ("params", juce::var (p));
+    return juce::var (o);
+}
+
+bool VocalMatcherProcessor::saveUserPreset (const juce::String& nameIn, juce::String& error)
+{
+    const juce::String name = sliceName (nameIn.trim());
+    if (name.isEmpty()) { error = "Please type a name."; return false; }
+    auto dir = userPresetDir();
+    if (! dir.createDirectory()) { error = "Cannot create " + dir.getFullPathName(); return false; }
+    auto file = dir.getChildFile (juce::File::createLegalFileName (name) + ".vmpreset");
+    auto v = presetToVar (name);
+    if (file.existsAsFile())
+    {
+        const auto old = juce::JSON::parse (file);
+        if (auto* oo = old.getDynamicObject()) v.getDynamicObject()->setProperty ("version", (int) oo->getProperty ("version") + 1);
+    }
+    if (! file.replaceWithText (juce::JSON::toString (v))) { error = "Cannot write " + file.getFullPathName(); return false; }
+    preset = { "user:" + file.getFileName(), name, 1, false, true };
+    presetBaseline = getParams();
+    markDirtyIfUserEdit();
+    setStatus ("Saved user preset " + name);
+    return true;
+}
+
+bool VocalMatcherProcessor::deleteUserPreset (const juce::File& file)
+{
+    const bool ok = file.existsAsFile() && file.isAChildOf (userPresetDir()) && file.deleteFile();
+    if (ok)
+    {
+        favourites.removeString ("user:" + file.getFileName());
+        saveGlobalSettings();
+        if (preset.id == "user:" + file.getFileName()) { preset.user = false; preset.id = {}; preset.dirty = true; }
+        setStatus ("Deleted " + file.getFileNameWithoutExtension());
+    }
+    return ok;
+}
+
+bool VocalMatcherProcessor::exportPreset (const juce::File& file) const
+{
+    return file.replaceWithText (juce::JSON::toString (presetToVar (preset.name)));
+}
+
+bool VocalMatcherProcessor::importPreset (const juce::File& file, juce::String& error)
+{
+    const auto json = juce::JSON::parse (file);
+    auto* obj = json.getDynamicObject();
+    if (obj == nullptr || ! obj->hasProperty ("params")) { error = file.getFileName() + " is not a Vocal Matcher (v2) preset."; return false; }
+    if (! userPresetDir().createDirectory()) { error = "Cannot create the preset folder."; return false; }
+    const juce::String name = obj->hasProperty ("name") ? obj->getProperty ("name").toString() : file.getFileNameWithoutExtension();
+    auto dest = userPresetDir().getNonexistentChildFile (juce::File::createLegalFileName (name), ".vmpreset", false);
+    if (! file.copyFileTo (dest)) { error = "Cannot copy to " + dest.getFullPathName(); return false; }
+    return loadUserPreset (dest, error);
+}
+
+void VocalMatcherProcessor::stepPreset (int delta)
+{
+    struct Item { bool user; int index; juce::File file; };
+    std::vector<Item> items;
+    for (int i = 0; i < kNumPresets; ++i) items.push_back ({ false, i, {} });
+    for (auto& f : getUserPresetFiles()) items.push_back ({ true, -1, f });
+    int cur = -1;
+    for (int k = 0; k < (int) items.size(); ++k)
+        if ((! items[(size_t) k].user && ! preset.user && preset.id == kPresets[items[(size_t) k].index].id)
+            || (items[(size_t) k].user && preset.user && preset.id == "user:" + items[(size_t) k].file.getFileName()))
+            cur = k;
+    const int n = (int) items.size();
+    const int next = cur < 0 ? 0 : ((cur + delta) % n + n) % n;
+    const auto& it = items[(size_t) next];
+    if (it.user) { juce::String e; loadUserPreset (it.file, e); }
+    else loadFactoryPreset (it.index, preset.user ? 1 : preset.variant);
+}
+
+void VocalMatcherProcessor::toggleFavourite (const juce::String& id)
+{
+    if (favourites.contains (id)) favourites.removeString (id);
+    else favourites.add (id);
+    saveGlobalSettings();
+    sendChangeMessageAsync();
+}
+
+int VocalMatcherProcessor::getCurrentProgram()
+{
+    const int i = preset.user ? -1 : presetIndexById (preset.id.toStdString());
+    return juce::jmax (0, i);
+}
+void VocalMatcherProcessor::setCurrentProgram (int i) { if (i >= 0 && i < kNumPresets) loadFactoryPreset (i, 1); }
+const juce::String VocalMatcherProcessor::getProgramName (int i) { return i >= 0 && i < kNumPresets ? kPresets[i].name : ""; }
+
+void VocalMatcherProcessor::loadGlobalSettings()
+{
+    const auto f = userPresetDir().getParentDirectory().getChildFile ("settings.json");
+    const auto j = juce::JSON::parse (f);
+    if (auto* o = j.getDynamicObject())
+        if (auto* arr = o->getProperty ("favourites").getArray())
+            for (auto& v : *arr) favourites.addIfNotAlreadyThere (v.toString());
+}
+
+void VocalMatcherProcessor::saveGlobalSettings() const
+{
+    auto dir = userPresetDir().getParentDirectory();
+    if (! dir.createDirectory()) return;
+    auto* o = new juce::DynamicObject();
+    juce::Array<juce::var> fav;
+    for (auto& s : favourites) fav.add (s);
+    o->setProperty ("favourites", fav);
+    dir.getChildFile ("settings.json").replaceWithText (juce::JSON::toString (juce::var (o)));
+}
+
+//==============================================================================
+// Slots, locks, module clipboard
+void VocalMatcherProcessor::switchSlot (int s)
+{
+    if (s < 0 || s > 3 || s == activeSlot) return;
+    slots[(size_t) activeSlot] = getParams();
+    slotPresets[(size_t) activeSlot] = preset;
+    activeSlot = s;
+    if (slots[(size_t) s])
+    {
+        beginEdit (juce::String ("Recall ") + "ABCD"[s]);
+        loadPresetValues (*slots[(size_t) s]);
+        endEdit();
+        preset = slotPresets[(size_t) s];
+        presetBaseline = getParams();
+        if (! preset.user)
+            if (const int pi = presetIndexById (preset.id.toStdString()); pi >= 0)
+                presetBaseline = presetValues (pi, preset.variant, getParams(), {});
+        preset.dirty = false;
+        markDirtyIfUserEdit();
+        setStatus (juce::String ("Slot ") + "ABCD"[s] + " recalled");
+    }
+    else
+    {
+        slots[(size_t) s] = getParams();
+        slotPresets[(size_t) s] = preset;
+        setStatus (juce::String ("Slot ") + "ABCD"[s] + " started from the current settings");
+    }
+}
+
+void VocalMatcherProcessor::copyActiveSlotTo (int s)
+{
+    if (s < 0 || s > 3) return;
+    slots[(size_t) s] = getParams();
+    slotPresets[(size_t) s] = preset;
+    setStatus (juce::String ("Copied ") + "ABCD"[activeSlot] + " to " + "ABCD"[s]);
+}
+
+bool VocalMatcherProcessor::isModuleLocked (const juce::String& module) const
+{
+    bool any = false;
+    for (int i = 0; i < kNumParams; ++i)
+        if (module == kParams[i].module && kParams[i].preset && ! kParams[i].songDependent)
+        {
+            if (! locks.test ((size_t) i)) return false;
+            any = true;
+        }
+    return any;
+}
+
+void VocalMatcherProcessor::setModuleLocked (const juce::String& module, bool locked)
+{
+    for (int i = 0; i < kNumParams; ++i)
+        if (module == kParams[i].module) locks.set ((size_t) i, locked);
+    sendChangeMessageAsync();
+}
+
+void VocalMatcherProcessor::copyModule (const juce::String& module)
+{
+    clipboard.clear();
+    for (int i = 0; i < kNumParams; ++i)
+        if (module == kParams[i].module && kParams[i].preset) clipboard[i] = get (i);
+    clipboardModule = module;
+    setStatus ("Copied " + module.toUpperCase() + " settings");
+}
+
+void VocalMatcherProcessor::pasteModule (const juce::String& module)
+{
+    if (clipboardModule != module) return;
+    beginEdit ("Paste " + module.toUpperCase());
+    for (auto& [i, v] : clipboard)
+        if (! locks.test ((size_t) i) && ! kParams[i].songDependent) setOne (i, v);
+    endEdit();
+}
+
+void VocalMatcherProcessor::resetModule (const juce::String& module)
+{
+    beginEdit ("Reset " + module.toUpperCase());
+    for (int i = 0; i < kNumParams; ++i)
+        if (module == kParams[i].module && kParams[i].preset && ! kParams[i].songDependent && ! locks.test ((size_t) i))
+            setOne (i, presetBaseline[(size_t) i]);
+    endEdit();
+}
+
+//==============================================================================
+// Sources and match
+void VocalMatcherProcessor::analyseInBackground (Source s, std::shared_ptr<AudioData> audio, const juce::String& name, const juce::String& path)
+{
+    auto& startInfo = s == Source::reference ? refInfo : tgtInfo;
+    startInfo.analysing = true;
+    startInfo.error.clear();
+    sendChangeMessageAsync();
+    pool.addJob ([this, s, audio, name, path, a = alive]
+    {
+        const Features f = analyze (*audio, true);
+        juce::MessageManager::callAsync ([this, s, audio, name, path, f, a]
+        {
+            if (! a->load()) return;
+            auto& info = s == Source::reference ? refInfo : tgtInfo;
+            info.analysing = false;
+            if (! f.valid)
+            {
+                info.error = name + " is silent or too short to analyse.";
+                setStatus (info.error);
+                return;
+            }
+            info.loaded = true;
+            info.hasAudio = true;
+            info.name = name;
+            info.path = path;
+            for (size_t b = 0; b < 56; ++b) info.displayDb[b] = (float) f.displayDb[b];
+            info.rmsDb = (float) f.rmsDb;
+            info.crestDb = (float) f.crestDb;
+            info.lufs = (float) f.lufs;
+            info.lufsFinite = f.lufsFinite;
+            info.keyText.clear();
+            if (f.key.key >= 0)
+                info.keyText = juce::String (kParams[autotune_key].choices[f.key.key]) + (f.key.scale ? " minor" : " major")
+                               + " (estimate, " + juce::String (juce::roundToInt (f.key.confidence * 100)) + "% confidence)";
+            (s == Source::reference ? refAudio : tgtAudio) = audio;
+            setStatus (canMatch() ? "Ready - press MATCH." : "Analysed " + name + ".");
+            if (autoTestMatch && canMatch()) { autoTestMatch = false; startMatch(); }
+        });
+    });
+}
+
+void VocalMatcherProcessor::loadSourceFile (Source s, const juce::File& file)
+{
+    auto& startInfo = s == Source::reference ? refInfo : tgtInfo;
+    startInfo.analysing = true;
+    startInfo.error.clear();
+    setStatus ("Reading " + file.getFileName() + "...");
+    pool.addJob ([this, s, file, a = alive]
     {
         juce::AudioFormatManager fm;
         fm.registerBasicFormats();
         std::unique_ptr<juce::AudioFormatReader> reader (fm.createReaderFor (file));
-        VocalProfile prof;
+        auto audio = std::make_shared<AudioData>();
         juce::String err;
-        std::shared_ptr<juce::AudioBuffer<float>> monoAudio;
-        double rate = 44100.0;
-        if (reader == nullptr)
-            err = "Couldn't open " + file.getFileName() + " (use WAV, AIFF, FLAC, MP3 or M4A).";
+        if (reader == nullptr) err = "Cannot open " + file.getFileName() + " (use WAV, AIFF, FLAC, MP3 or M4A).";
         else
         {
-            const auto maxLen = (juce::int64) (reader->sampleRate * 600.0); // first 10 minutes
-            const int len = (int) juce::jmin (reader->lengthInSamples, maxLen);
-            juce::AudioBuffer<float> buf ((int) juce::jmin (2u, reader->numChannels), len);
-            reader->read (&buf, 0, len, 0, true, buf.getNumChannels() > 1);
-            prof = VocalAnalyzer::analyseBuffer (buf, reader->sampleRate);
-            if (! prof.valid)
-                err = file.getFileName() + " is too short or too quiet to analyse (use at least ~5 seconds of singing).";
-            else if (slot == Slot::mine)
-            {
-                const int keep = (int) juce::jmin ((juce::int64) len, (juce::int64) (reader->sampleRate * 60.0));
-                monoAudio = std::make_shared<juce::AudioBuffer<float>> (1, keep);
-                monoAudio->clear();
-                for (int c = 0; c < buf.getNumChannels(); ++c)
-                    monoAudio->addFrom (0, 0, buf, c, 0, keep, 1.0f / (float) buf.getNumChannels());
-            }
-            rate = reader->sampleRate;
+            const int len = (int) juce::jmin (reader->lengthInSamples, (juce::int64) (reader->sampleRate * kKeepSeconds));
+            const int ch = (int) juce::jmin (2u, reader->numChannels);
+            juce::AudioBuffer<float> buf (ch, juce::jmax (1, len));
+            buf.clear();
+            reader->read (&buf, 0, len, 0, true, ch > 1);
+            audio->sampleRate = reader->sampleRate;
+            for (int c = 0; c < ch; ++c) audio->channels.emplace_back (buf.getReadPointer (c), buf.getReadPointer (c) + len);
+            if (len < (int) (reader->sampleRate * 1.0)) err = file.getFileName() + " is too short (needs at least 1 second; 10 seconds or more of singing works best).";
         }
-
-        juce::MessageManager::callAsync ([this, slot, file, prof, err, aliveFlag, monoAudio, rate]
+        juce::MessageManager::callAsync ([this, s, file, audio, err, a]
         {
-            if (! aliveFlag->load())
-                return;
+            if (! a->load()) return;
             if (err.isNotEmpty())
+            {
+                auto& info = s == Source::reference ? refInfo : tgtInfo;
+                info.analysing = false;
+                info.error = err;
                 setStatus (err);
-            else
-            {
-                if (slot == Slot::reference)
-                {
-                    referenceProfile = prof;
-                    referenceName = file.getFileName();
-                }
-                else
-                {
-                    mineProfile = prof;
-                    mineName = file.getFileName();
-                    mineAudio = monoAudio;
-                    mineAudioRate = rate;
-                }
-                setStatus (canMatch() ? "Ready - press Match." : "Analysed " + file.getFileName() + ".");
+                return;
             }
-            notifyStateChanged();
-            if (autoMatchForTest && canMatch())
-            {
-                autoMatchForTest = false;
-                startMatch();
-            }
+            analyseInBackground (s, audio, file.getFileName(), file.getFullPathName());
         });
     });
+}
+
+void VocalMatcherProcessor::clearSource (Source s)
+{
+    (s == Source::reference ? refInfo : tgtInfo) = SourceInfo();
+    (s == Source::reference ? refAudio : tgtAudio).reset();
+    sendChangeMessageAsync();
 }
 
 void VocalMatcherProcessor::startLearning()
 {
-    learnAnalyzer = std::make_unique<VocalAnalyzer> (currentSampleRate);
+    if (learning.load()) return;
     learnFifo.reset();
-    learnedAudio.clear();
-    learnedAudio.reserve ((size_t) (currentSampleRate * 60.0));
+    learned.clear();
+    learned.reserve ((size_t) (currentSampleRate * kKeepSeconds));
+    learnedSamples.store (0);
     learning.store (true);
-    setStatus ("Learning your vocal - play the track (20 s or more works best), then press Stop.");
-    notifyStateChanged();
-}
-
-double VocalMatcherProcessor::learnedSeconds() const
-{
-    return learnAnalyzer != nullptr ? learnAnalyzer->secondsAnalysed() : 0.0;
-}
-
-void VocalMatcherProcessor::drainLearnFifo()
-{
-    if (learnAnalyzer == nullptr)
-        return;
-    const int ready = learnFifo.getNumReady();
-    auto scope = learnFifo.read (ready);
-    const auto maxKeep = (size_t) (currentSampleRate * 60.0);
-    auto take = [this, maxKeep] (const float* d, int n)
-    {
-        if (n <= 0)
-            return;
-        learnAnalyzer->push (d, n);
-        const auto room = maxKeep > learnedAudio.size() ? maxKeep - learnedAudio.size() : (size_t) 0;
-        learnedAudio.insert (learnedAudio.end(), d, d + std::min ((size_t) n, room));
-    };
-    take (learnBuffer.data() + scope.startIndex1, scope.blockSize1);
-    take (learnBuffer.data() + scope.startIndex2, scope.blockSize2);
+    setStatus ("Learning your vocal - play your track (20 s or more works best), then press STOP.");
 }
 
 void VocalMatcherProcessor::stopLearning()
 {
-    learning.store (false);
-    drainLearnFifo();
-    if (learnAnalyzer != nullptr)
+    if (! learning.exchange (false)) return;
+    timerCallback(); // drain what is left
+    if (learned.size() < (size_t) (currentSampleRate * 3.0))
     {
-        auto prof = learnAnalyzer->finalise();
-        if (prof.valid)
-        {
-            mineProfile = prof;
-            mineName = "Learned from playback (" + juce::String (prof.seconds, 0) + " s)";
-            mineAudio = std::make_shared<juce::AudioBuffer<float>> (1, (int) learnedAudio.size());
-            if (! learnedAudio.empty())
-                mineAudio->copyFrom (0, 0, learnedAudio.data(), (int) learnedAudio.size());
-            mineAudioRate = currentSampleRate;
-            setStatus (canMatch() ? "Ready - press Match." : "Learned your vocal. Now load a reference.");
-        }
-        else
-            setStatus ("Not enough vocal heard - play at least ~5 seconds of singing while learning.");
+        tgtInfo.error = "Only " + juce::String (learnedSeconds(), 1) + " s captured - play at least 5 seconds of vocal while learning.";
+        setStatus (tgtInfo.error);
+        return;
     }
-    learnAnalyzer.reset();
-    learnedAudio = {};
-    notifyStateChanged();
+    auto audio = std::make_shared<AudioData>();
+    audio->sampleRate = currentSampleRate;
+    audio->channels.push_back (learned);
+    analyseInBackground (Source::target, audio, "Learned from playback (" + juce::String (learnedSeconds(), 1) + " s)", {});
 }
 
-bool VocalMatcherProcessor::startMatch()
+void VocalMatcherProcessor::startMatch()
 {
-    if (! canMatch())
-        return false;
-
+    if (! canMatch()) return;
     matching.store (true);
-    setStatus ("Matching... (testing settings on your vocal)");
-    notifyStateChanged();
-
-    analysisPool.addJob ([this, aliveFlag = alive, mine = mineProfile, ref = referenceProfile, audio = mineAudio,
-                          rate = mineAudioRate]
+    abortMatch.store (false);
+    progress.store (0.0f);
+    const ParamSet current = getParams();
+    const LockSet lk = locks;
+    const double intensity = get (global_intensity);
+    auto ref = refAudio, tgt = tgtAudio;
+    setStatus ("Matching...");
+    pool.addJob ([this, current, lk, intensity, ref, tgt, a = alive]
     {
-        auto result = matchVocals (mine, ref, audio.get(), rate, 6, [aliveFlag] { return ! aliveFlag->load(); });
-        juce::MessageManager::callAsync ([this, aliveFlag, result]
+        auto res = std::make_shared<MatchResult> (runMatch (*ref, *tgt, current, lk, intensity,
+            [this, a] (double f, const std::string& l)
+            {
+                if (! a->load()) return;
+                progress.store ((float) f);
+                const juce::ScopedLock sl (labelLock);
+                progressLabel = l;
+            }, &abortMatch));
+        juce::MessageManager::callAsync ([this, res, current, intensity, a]
         {
-            if (! aliveFlag->load())
-                return;
-            applyMatchResult (result);
+            if (! a->load()) return;
             matching.store (false);
-            notifyStateChanged();
+            if (! res->ok) { setStatus (res->error == "Cancelled" ? "Match cancelled." : "Match failed: " + juce::String (res->error)); return; }
+            beginEdit ("Match");
+            for (int i = 0; i < kNumParams; ++i)
+                if (res->params[(size_t) i] != current[(size_t) i] && ! locks.test ((size_t) i)) setOne (i, res->params[(size_t) i]);
+            endEdit();
+            lastMatch.valid = true;
+            lastMatch.before = current;
+            lastMatch.proposed = res->proposed;
+            lastMatch.qualityBefore = res->before.score;
+            lastMatch.qualityAfter = res->after.score;
+            lastMatch.partsBefore = res->before.parts;
+            lastMatch.partsAfter = res->after.parts;
+            lastMatch.keyApplied = res->keyApplied;
+            lastMatch.intensityAtMatch = (float) intensity;
+            lastMatch.keyText = res->keyApplied ? juce::String (kParams[autotune_key].choices[res->keyEstimate.key]) + (res->keyEstimate.scale ? " minor" : " major") : juce::String();
+            setStatus ("Matched: quality " + juce::String (res->before.score) + "% -> " + juce::String (res->after.score) + "% at "
+                       + juce::String (juce::roundToInt (intensity)) + "% intensity"
+                       + (res->keyApplied ? ", key set to " + lastMatch.keyText + " (estimate)" : juce::String()));
         });
     });
-    return true;
 }
 
-void VocalMatcherProcessor::applyMatchResult (const MatchResult& result)
+void VocalMatcherProcessor::applyIntensity()
 {
-    const auto& s = result.settings;
-    auto set = [this] (const juce::String& id, float value)
+    if (! lastMatch.valid) return;
+    const double k = juce::jlimit (0.0, 100.0, (double) get (global_intensity)) / 100.0;
+    for (int id = 0; id < kNumParams; ++id)
     {
-        if (auto* p = apvts.getParameter (id))
-        {
-            p->beginChangeGesture();
-            p->setValueNotifyingHost (p->convertTo0to1 (value));
-            p->endChangeGesture();
-        }
-    };
-    set ("amount", 100.0f);
-    set ("eqOn", 1.0f);
-    for (int b = 0; b < kNumEqBands; ++b)
-        set (eqParamId (b), s.eqGainDb[(size_t) b]);
-    set ("deOn", 1.0f);
-    set ("deThr", s.deThrDb);
-    set ("deRatio", s.deRatio);
-    set ("compOn", 1.0f);
-    set ("compThr", s.compThrDb);
-    set ("compRatio", s.compRatio);
-    set ("compAtk", s.compAttackMs);
-    set ("compRel", s.compReleaseMs);
-    set ("compMakeup", s.compMakeupDb);
-    set ("revOn", 1.0f);
-    set ("revSize", s.revSize);
-    set ("revDamp", s.revDamping);
-    set ("revWet", s.revWet * 100.0f);
-    set ("out", s.outputDb);
-
-    targetCurve = result.targetDb;
-    summary = result.summary;
-    setStatus ("Matched to " + referenceName + ". Tweak the knobs or lower Amount to taste.");
+        if (locks.test ((size_t) id)) continue;
+        const ParamDef& d = kParams[id];
+        if (! d.preset && id != global_output) continue;
+        const double a = lastMatch.before[(size_t) id], b = lastMatch.proposed[(size_t) id];
+        if (a == b) continue;
+        float v;
+        if (d.type == PType::Float || d.type == PType::Int) v = sanitize (id, a + (b - a) * k);
+        else v = (float) (k > 0 ? b : a);
+        setOne (id, v);
+    }
 }
 
 //==============================================================================
+void VocalMatcherProcessor::timerCallback()
+{
+    if (learning.load() || learnFifo.getNumReady() > 0)
+    {
+        const int ready = learnFifo.getNumReady();
+        const auto scope = learnFifo.read (ready);
+        const auto maxKeep = (size_t) (currentSampleRate * kKeepSeconds);
+        auto take = [&] (int start, int size)
+        {
+            for (int i = 0; i < size && learned.size() < maxKeep; ++i) learned.push_back (learnBuffer[(size_t) (start + i)]);
+        };
+        take (scope.startIndex1, scope.blockSize1);
+        take (scope.startIndex2, scope.blockSize2);
+        learnedSamples.store ((long long) learned.size());
+        if (learning.load() && learned.size() >= maxKeep) stopLearning();
+    }
+    markDirtyIfUserEdit();
+}
+
+//==============================================================================
+juce::ValueTree VocalMatcherProcessor::paramsToTree (const ParamSet& p, const juce::String& type) const
+{
+    juce::ValueTree t (type);
+    for (int i = 0; i < kNumParams; ++i) t.setProperty (kParams[i].id, p[(size_t) i], nullptr);
+    return t;
+}
+
+ParamSet VocalMatcherProcessor::treeToParams (const juce::ValueTree& t, const ParamSet& fallback) const
+{
+    ParamSet p = fallback;
+    for (int i = 0; i < kNumParams; ++i)
+        if (t.hasProperty (kParams[i].id)) p[(size_t) i] = sanitize (i, (double) t.getProperty (kParams[i].id));
+    return p;
+}
+
+static juce::String floatsToString (const float* v, int n)
+{
+    juce::StringArray s;
+    for (int i = 0; i < n; ++i) s.add (juce::String (v[i], 2));
+    return s.joinIntoString (",");
+}
+static void stringToFloats (const juce::String& str, float* v, int n)
+{
+    juce::StringArray s;
+    s.addTokens (str, ",", "");
+    for (int i = 0; i < n && i < s.size(); ++i) v[i] = s[i].getFloatValue();
+}
+
 void VocalMatcherProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
-    auto state = apvts.copyState();
-    state.setProperty ("refProfile", referenceProfile.toString(), nullptr);
-    state.setProperty ("refName", referenceName, nullptr);
-    state.setProperty ("mineProfile", mineProfile.toString(), nullptr);
-    state.setProperty ("mineName", mineName, nullptr);
-    state.setProperty ("summary", summary, nullptr);
-    juce::StringArray curve;
-    for (auto v : targetCurve)
-        curve.add (juce::String (v, 2));
-    state.setProperty ("targetCurve", curve.joinIntoString (" "), nullptr);
-    if (auto xml = state.createXml())
-        copyXmlToBinary (*xml, destData);
+    juce::ValueTree root ("VocalMatcherState");
+    root.setProperty ("version", 2, nullptr);
+    root.appendChild (apvts.copyState(), nullptr);
+
+    juce::ValueTree s ("Session");
+    s.setProperty ("presetId", preset.id, nullptr);
+    s.setProperty ("presetName", preset.name, nullptr);
+    s.setProperty ("presetVariant", preset.variant, nullptr);
+    s.setProperty ("presetUser", preset.user, nullptr);
+    s.appendChild (paramsToTree (presetBaseline, "Baseline"), nullptr);
+    juce::StringArray lk;
+    for (int i = 0; i < kNumParams; ++i) if (locks.test ((size_t) i)) lk.add (kParams[i].id);
+    s.setProperty ("locks", lk.joinIntoString (" "), nullptr);
+    s.setProperty ("activeSlot", activeSlot, nullptr);
+    for (int k = 0; k < 4; ++k)
+        if (slots[(size_t) k])
+        {
+            auto t = paramsToTree (*slots[(size_t) k], "Slot");
+            t.setProperty ("index", k, nullptr);
+            const auto& sp = slotPresets[(size_t) k];
+            t.setProperty ("presetId", sp.id, nullptr);
+            t.setProperty ("presetName", sp.name, nullptr);
+            t.setProperty ("presetVariant", sp.variant, nullptr);
+            t.setProperty ("presetUser", sp.user, nullptr);
+            s.appendChild (t, nullptr);
+        }
+    s.setProperty ("uiPage", uiPage, nullptr);
+    s.setProperty ("uiWidth", uiWidth, nullptr);
+    for (int k = 0; k < 2; ++k)
+    {
+        const auto& info = k == 0 ? refInfo : tgtInfo;
+        if (! info.loaded) continue;
+        juce::ValueTree t (k == 0 ? "Reference" : "Target");
+        t.setProperty ("name", info.name, nullptr);
+        t.setProperty ("path", info.path, nullptr);
+        t.setProperty ("rms", info.rmsDb, nullptr);
+        t.setProperty ("crest", info.crestDb, nullptr);
+        t.setProperty ("lufs", info.lufsFinite ? info.lufs : -200.0f, nullptr);
+        t.setProperty ("key", info.keyText, nullptr);
+        t.setProperty ("spectrum", floatsToString (info.displayDb.data(), 56), nullptr);
+        s.appendChild (t, nullptr);
+    }
+    if (lastMatch.valid)
+    {
+        juce::ValueTree m ("LastMatch");
+        m.setProperty ("qBefore", lastMatch.qualityBefore, nullptr);
+        m.setProperty ("qAfter", lastMatch.qualityAfter, nullptr);
+        m.setProperty ("key", lastMatch.keyText, nullptr);
+        m.setProperty ("intensity", lastMatch.intensityAtMatch, nullptr);
+        juce::StringArray pb, pa;
+        for (int i = 0; i < 6; ++i) { pb.add (juce::String (lastMatch.partsBefore[(size_t) i])); pa.add (juce::String (lastMatch.partsAfter[(size_t) i])); }
+        m.setProperty ("partsBefore", pb.joinIntoString (","), nullptr);
+        m.setProperty ("partsAfter", pa.joinIntoString (","), nullptr);
+        m.appendChild (paramsToTree (lastMatch.before, "Before"), nullptr);
+        m.appendChild (paramsToTree (lastMatch.proposed, "Proposed"), nullptr);
+        s.appendChild (m, nullptr);
+    }
+    root.appendChild (s, nullptr);
+    if (auto xml = root.createXml()) copyXmlToBinary (*xml, destData);
 }
 
 void VocalMatcherProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
     auto xml = getXmlFromBinary (data, sizeInBytes);
-    if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
-        return;
-    auto state = juce::ValueTree::fromXml (*xml);
-    referenceProfile = VocalProfile::fromString (state.getProperty ("refProfile").toString());
-    referenceName = state.getProperty ("refName").toString();
-    mineProfile = VocalProfile::fromString (state.getProperty ("mineProfile").toString());
-    mineName = state.getProperty ("mineName").toString();
-    summary = state.getProperty ("summary").toString();
-    targetCurve.clear();
-    auto toks = juce::StringArray::fromTokens (state.getProperty ("targetCurve").toString(), " ", "");
-    toks.removeEmptyStrings();
-    for (auto& t : toks)
-        targetCurve.push_back (t.getFloatValue());
-    for (auto key : { "refProfile", "refName", "mineProfile", "mineName", "summary", "targetCurve" })
-        state.removeProperty (key, nullptr);
-    apvts.replaceState (state);
-    if (summary.isNotEmpty())
-        setStatus ("Restored match to " + referenceName + ".");
-    notifyStateChanged();
+    if (xml == nullptr) return;
+    auto root = juce::ValueTree::fromXml (*xml);
+    if (! root.hasType ("VocalMatcherState")) return;
+    auto ps = root.getChildWithName (apvts.state.getType());
+    if (ps.isValid())
+    {
+        apvts.replaceState (ps);
+        // APVTS skips parameters whose stored (denormalised) value did not change; a bool or choice
+        // can still sit at an in-between normalised value set by the host. Snap every parameter.
+        for (int i = 0; i < kNumParams; ++i)
+        {
+            auto* prm = params[(size_t) i];
+            const float norm = prm->convertTo0to1 (raw[(size_t) i]->load());
+            if (std::abs (prm->getValue() - norm) > 1e-6f) prm->setValueNotifyingHost (norm);
+        }
+    }
+
+    auto s = root.getChildWithName ("Session");
+    if (! s.isValid()) return;
+    preset.id = s.getProperty ("presetId", preset.id).toString();
+    preset.name = s.getProperty ("presetName", preset.name).toString();
+    preset.variant = (int) s.getProperty ("presetVariant", 1);
+    preset.user = (bool) s.getProperty ("presetUser", false);
+    presetBaseline = treeToParams (s.getChildWithName ("Baseline"), getParams());
+    locks.reset();
+    juce::StringArray lk;
+    lk.addTokens (s.getProperty ("locks").toString(), " ", "");
+    for (auto& id : lk) { const int i = paramIndex (id.toStdString()); if (i >= 0) locks.set ((size_t) i); }
+    activeSlot = juce::jlimit (0, 3, (int) s.getProperty ("activeSlot", 0));
+    for (auto& sl : slots) sl.reset();
+    for (auto c : s)
+        if (c.hasType ("Slot"))
+        {
+            const int k = (int) c.getProperty ("index", -1);
+            if (k < 0 || k > 3) continue;
+            slots[(size_t) k] = treeToParams (c, getParams());
+            auto& sp = slotPresets[(size_t) k];
+            sp.id = c.getProperty ("presetId").toString();
+            sp.name = c.getProperty ("presetName").toString();
+            sp.variant = (int) c.getProperty ("presetVariant", 1);
+            sp.user = (bool) c.getProperty ("presetUser", false);
+            sp.dirty = false;
+        }
+    uiPage = (int) s.getProperty ("uiPage", 0);
+    uiWidth = (int) s.getProperty ("uiWidth", 0);
+    for (int k = 0; k < 2; ++k)
+    {
+        auto t = s.getChildWithName (k == 0 ? "Reference" : "Target");
+        auto& info = k == 0 ? refInfo : tgtInfo;
+        if (! t.isValid()) continue;
+        info.loaded = true;
+        info.hasAudio = false;
+        info.name = t.getProperty ("name").toString();
+        info.path = t.getProperty ("path").toString();
+        info.rmsDb = (float) t.getProperty ("rms");
+        info.crestDb = (float) t.getProperty ("crest");
+        info.lufs = (float) t.getProperty ("lufs");
+        info.lufsFinite = info.lufs > -150;
+        info.keyText = t.getProperty ("key").toString();
+        stringToFloats (t.getProperty ("spectrum").toString(), info.displayDb.data(), 56);
+        // reload the audio in the background so Match works again after reopening a session
+        if (info.path.isNotEmpty() && juce::File (info.path).existsAsFile())
+            loadSourceFile (k == 0 ? Source::reference : Source::target, juce::File (info.path));
+    }
+    auto m = s.getChildWithName ("LastMatch");
+    lastMatch.valid = m.isValid();
+    if (m.isValid())
+    {
+        lastMatch.qualityBefore = (int) m.getProperty ("qBefore");
+        lastMatch.qualityAfter = (int) m.getProperty ("qAfter");
+        lastMatch.keyText = m.getProperty ("key").toString();
+        lastMatch.keyApplied = lastMatch.keyText.isNotEmpty();
+        lastMatch.intensityAtMatch = (float) m.getProperty ("intensity");
+        juce::StringArray pb, pa;
+        pb.addTokens (m.getProperty ("partsBefore").toString(), ",", "");
+        pa.addTokens (m.getProperty ("partsAfter").toString(), ",", "");
+        for (int i = 0; i < 6; ++i) { lastMatch.partsBefore[(size_t) i] = pb[i].getIntValue(); lastMatch.partsAfter[(size_t) i] = pa[i].getIntValue(); }
+        lastMatch.before = treeToParams (m.getChildWithName ("Before"), getParams());
+        lastMatch.proposed = treeToParams (m.getChildWithName ("Proposed"), getParams());
+    }
+    undoStack.clear();
+    redoStack.clear();
+    markDirtyIfUserEdit();
+    sendChangeMessageAsync();
 }
 
-juce::AudioProcessorEditor* VocalMatcherProcessor::createEditor()
-{
-    return new VocalMatcherEditor (*this);
-}
+//==============================================================================
+juce::AudioProcessorEditor* VocalMatcherProcessor::createEditor() { return new VocalMatcherEditor (*this); }
 
-juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
-{
-    return new VocalMatcherProcessor();
-}
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new VocalMatcherProcessor(); }

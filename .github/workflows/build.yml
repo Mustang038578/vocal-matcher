@@ -12,10 +12,18 @@ permissions:
 
 jobs:
   macos:
-    name: macOS (Apple Silicon + Intel, VST3 + AU)
+    name: macOS (Apple Silicon + Intel, VST3 + AU + Standalone)
     runs-on: macos-latest
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - name: Generated tables match the prototype (params.js / presets.js)
+        run: node tools/gen-cpp-tables.js --check
 
       - name: Configure (universal binary, macOS 11+)
         run: >
@@ -23,10 +31,31 @@ jobs:
           -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
           -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
 
-      - name: Build VST3, AU, Standalone and test tool
+      - name: Build VST3, AU, Standalone and the test tools
         run: >
           cmake --build build --config Release --parallel 4
-          --target VocalMatcher_VST3 VocalMatcher_AU VocalMatcher_Standalone VocalMatchTest
+          --target VocalMatcher_VST3 VocalMatcher_AU VocalMatcher_Standalone VocalMatcherTests VocalMatcherAppTests
+
+      - name: DSP tests (parity with the prototype, pitch engine, real-time safety, presets, CPU)
+        run: |
+          node Tests/parity/js-render.js build/parity
+          build/VocalMatcherTests_artefacts/Release/VocalMatcherTests --all build/parity test-audio/my_vocal.flac
+
+      - name: Match test on the bundled vocals
+        run: |
+          build/VocalMatcherTests_artefacts/Release/VocalMatcherTests --match test-audio/reference.flac test-audio/my_vocal.flac
+          build/VocalMatcherTests_artefacts/Release/VocalMatcherTests --match test-audio/reference_samevoice.flac test-audio/my_vocal.flac
+
+      - name: Plug-in self-test (presets, locks, undo, slots, user presets, state, bypass, Match)
+        run: |
+          mkdir -p "$RUNNER_TEMP/home"
+          HOME="$RUNNER_TEMP/home" build/VocalMatcherAppTests_artefacts/Release/VocalMatcherAppTests.app/Contents/MacOS/VocalMatcherAppTests \
+            --selftest "$PWD/test-audio/reference.flac" "$PWD/test-audio/my_vocal.flac"
+
+      - name: Editor screenshots
+        run: |
+          HOME="$RUNNER_TEMP/home" build/VocalMatcherAppTests_artefacts/Release/VocalMatcherAppTests.app/Contents/MacOS/VocalMatcherAppTests \
+            --snapshot "$PWD/dist/screenshots" "$PWD/test-audio/reference.flac" "$PWD/test-audio/my_vocal.flac"
 
       - name: Sign (ad-hoc) and check architectures
         run: |
@@ -37,13 +66,7 @@ jobs:
           done
           lipo -info "$A/VST3/Vocal Matcher.vst3/Contents/MacOS/Vocal Matcher"
           lipo -info "$A/AU/Vocal Matcher.component/Contents/MacOS/Vocal Matcher"
-
-      - name: Matching test on the bundled test vocals
-        run: |
-          T=build/VocalMatchTest_artefacts/Release/VocalMatchTest
-          cd test-audio
-          ../$T match reference.flac my_vocal.flac out_ref.wav
-          ../$T match reference_samevoice.flac my_vocal.flac out_same.wav
+          lipo -info "$A/Standalone/Vocal Matcher.app/Contents/MacOS/Vocal Matcher"
 
       - name: Package
         run: |
@@ -51,6 +74,7 @@ jobs:
           mkdir -p dist/VocalMatcher-macOS
           cp -R "$A/VST3/Vocal Matcher.vst3" "$A/AU/Vocal Matcher.component" "$A/Standalone/Vocal Matcher.app" dist/VocalMatcher-macOS/
           cp INSTALL-mac.txt dist/VocalMatcher-macOS/
+          cp Resources/fonts/OFL-Inter.txt Resources/fonts/OFL-JetBrainsMono.txt dist/VocalMatcher-macOS/
           cd dist && ditto -c -k --keepParent VocalMatcher-macOS VocalMatcher-macOS.zip
 
       - name: Upload build
@@ -58,6 +82,12 @@ jobs:
         with:
           name: VocalMatcher-macOS
           path: dist/VocalMatcher-macOS.zip
+
+      - name: Upload screenshots
+        uses: actions/upload-artifact@v5
+        with:
+          name: VocalMatcher-screenshots
+          path: dist/screenshots
 
       - name: Validate AU with Apple's auval
         run: |
@@ -67,11 +97,11 @@ jobs:
           sleep 2
           auval -v aufx Vmtc Vmch
 
-      - name: Validate VST3 with pluginval
+      - name: Validate VST3 with pluginval (strictness 10)
         run: |
           curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
           unzip -q pluginval.zip
-          ./pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --validate-in-process \
+          HOME="$RUNNER_TEMP/home" ./pluginval.app/Contents/MacOS/pluginval --strictness-level 10 --validate-in-process --timeout-ms 600000 \
             --validate "build/VocalMatcher_artefacts/Release/VST3/Vocal Matcher.vst3"
 
       - name: Attach to GitHub Release (only for v* tags)
@@ -81,23 +111,34 @@ jobs:
         run: gh release create "${GITHUB_REF_NAME}" dist/VocalMatcher-macOS.zip --title "Vocal Matcher ${GITHUB_REF_NAME}" --generate-notes || gh release upload "${GITHUB_REF_NAME}" dist/VocalMatcher-macOS.zip --clobber
 
   linux:
-    name: Linux (VST3 + test)
+    name: Linux (VST3 + tests)
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
       - name: Install dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev \
-            libxext-dev libxi-dev libfreetype-dev libfontconfig1-dev libgl1-mesa-dev
+            libxext-dev libxi-dev libfreetype-dev libfontconfig1-dev libgl1-mesa-dev xvfb
+      - name: Generated tables match the prototype
+        run: node tools/gen-cpp-tables.js --check
       - name: Build
         run: |
           cmake -B build -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --parallel 4 --target VocalMatcher_VST3 VocalMatchTest
-      - name: Matching test
+          cmake --build build --parallel 4 --target VocalMatcher_VST3 VocalMatcherTests VocalMatcherAppTests
+      - name: DSP tests
         run: |
-          cd test-audio
-          ../build/VocalMatchTest_artefacts/Release/VocalMatchTest match reference.flac my_vocal.flac out.wav
+          node Tests/parity/js-render.js build/parity
+          build/VocalMatcherTests_artefacts/Release/VocalMatcherTests --all build/parity test-audio/my_vocal.flac
+      - name: Plug-in self-test
+        run: |
+          mkdir -p "$RUNNER_TEMP/home"
+          HOME="$RUNNER_TEMP/home" xvfb-run -a build/VocalMatcherAppTests_artefacts/Release/VocalMatcherAppTests \
+            --selftest "$PWD/test-audio/reference.flac" "$PWD/test-audio/my_vocal.flac"
       - uses: actions/upload-artifact@v5
         with:
           name: VocalMatcher-Linux-VST3

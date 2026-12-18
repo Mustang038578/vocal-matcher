@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(VocalMatcher VERSION 1.0.0)
+project(VocalMatcher VERSION 2.0.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -16,6 +16,33 @@ else()
     FetchContent_MakeAvailable(JUCE)
 endif()
 
+# ---------------------------------------------------------------------------
+# Core: DSP engine, analysis, match, parameter/preset tables. Plain C++17, no JUCE,
+# shared by the plugin and the test tool so both run exactly the same code.
+add_library(VMCore STATIC
+    Source/dsp/PitchEngine.cpp
+    Source/dsp/Engine.cpp
+    Source/core/Params.cpp
+    Source/core/Analysis.cpp
+    Source/core/Match.cpp)
+target_include_directories(VMCore PUBLIC Source)
+set_target_properties(VMCore PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(MSVC)
+    target_compile_options(VMCore PRIVATE /W4)
+else()
+    target_compile_options(VMCore PRIVATE -Wall -Wextra -O2)
+endif()
+
+# ---------------------------------------------------------------------------
+# Embedded fonts (Inter, JetBrains Mono — SIL Open Font License, see Resources/fonts/OFL-Inter.txt and OFL-JetBrainsMono.txt)
+juce_add_binary_data(VMBinaryData SOURCES
+    Resources/fonts/Inter-Regular.ttf
+    Resources/fonts/Inter-SemiBold.ttf
+    Resources/fonts/Inter-Bold.ttf
+    Resources/fonts/JetBrainsMono-Regular.ttf
+    Resources/fonts/JetBrainsMono-Medium.ttf)
+set_target_properties(VMBinaryData PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 if(APPLE)
     set(VM_FORMATS AU VST3 Standalone)
 else()
@@ -23,31 +50,31 @@ else()
 endif()
 
 juce_add_plugin(VocalMatcher
+    VERSION 2.0.0
     COMPANY_NAME "VocalMatcher"
     BUNDLE_ID "com.vocalmatcher.plugin"
     PLUGIN_MANUFACTURER_CODE Vmch
     PLUGIN_CODE Vmtc
     FORMATS ${VM_FORMATS}
     PRODUCT_NAME "Vocal Matcher"
+    DESCRIPTION "One-click vocal matching with a complete vocal chain"
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
     NEEDS_MIDI_OUTPUT FALSE
     IS_MIDI_EFFECT FALSE
     COPY_PLUGIN_AFTER_BUILD FALSE
     AU_MAIN_TYPE kAudioUnitType_Effect
-    VST3_CATEGORIES Fx EQ Dynamics Reverb
+    VST3_CATEGORIES Fx Pitch Dynamics Reverb
+    HARDENED_RUNTIME_ENABLED TRUE
     NEEDS_WEB_BROWSER FALSE
     NEEDS_CURL FALSE)
 
-set(VM_CORE_SOURCES
-    Source/VocalAnalyzer.cpp
-    Source/VocalMatch.cpp
-    Source/VocalChain.cpp)
-
 target_sources(VocalMatcher PRIVATE
-    ${VM_CORE_SOURCES}
     Source/PluginProcessor.cpp
-    Source/PluginEditor.cpp)
+    Source/PluginEditor.cpp
+    Source/ui/LookAndFeel.cpp
+    Source/ui/Widgets.cpp
+    Source/ui/Panels.cpp)
 
 set(VM_DEFINES
     JUCE_WEB_BROWSER=0
@@ -60,6 +87,8 @@ target_compile_definitions(VocalMatcher PUBLIC ${VM_DEFINES})
 
 target_link_libraries(VocalMatcher
     PRIVATE
+        VMCore
+        VMBinaryData
         juce::juce_audio_utils
         juce::juce_dsp
     PUBLIC
@@ -67,17 +96,45 @@ target_link_libraries(VocalMatcher
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags)
 
-# Offline test tool: analyse a reference + an input file, match, render.
-option(VM_BUILD_TESTS "Build the offline matcher test tool" ON)
+# ---------------------------------------------------------------------------
+# Test tool: parity with the prototype, pitch-engine tests, preset checks, file matching.
+option(VM_BUILD_TESTS "Build the test tool" ON)
 if(VM_BUILD_TESTS)
-    juce_add_console_app(VocalMatchTest PRODUCT_NAME "VocalMatchTest")
-    target_sources(VocalMatchTest PRIVATE ${VM_CORE_SOURCES} Tests/VocalMatchTest.cpp)
-    target_include_directories(VocalMatchTest PRIVATE Source)
-    target_compile_definitions(VocalMatchTest PRIVATE ${VM_DEFINES})
-    target_link_libraries(VocalMatchTest
+    juce_add_console_app(VocalMatcherTests PRODUCT_NAME "VocalMatcherTests")
+    target_sources(VocalMatcherTests PRIVATE Tests/VocalMatcherTests.cpp)
+    target_compile_definitions(VocalMatcherTests PRIVATE ${VM_DEFINES})
+    target_link_libraries(VocalMatcherTests
         PRIVATE
+            VMCore
             juce::juce_audio_formats
-            juce::juce_dsp
+        PUBLIC
+            juce::juce_recommended_config_flags
+            juce::juce_recommended_warning_flags)
+endif()
+
+# App tests: processor self-test (presets, locks, undo, slots, user presets, state) and
+# editor snapshots (renders every page / drawer / overlay to PNG).
+# Not shipped.
+option(VM_BUILD_APPTESTS "Build the app test tool" ON)
+if(VM_BUILD_APPTESTS)
+    juce_add_gui_app(VocalMatcherAppTests PRODUCT_NAME "VocalMatcherAppTests")
+    target_sources(VocalMatcherAppTests PRIVATE
+        Tests/AppTests.cpp
+        Source/PluginProcessor.cpp
+        Source/PluginEditor.cpp
+        Source/ui/LookAndFeel.cpp
+        Source/ui/Widgets.cpp
+        Source/ui/Panels.cpp)
+    target_compile_definitions(VocalMatcherAppTests PRIVATE ${VM_DEFINES}
+        JUCE_APPLICATION_NAME_STRING="VocalMatcherAppTests"
+        JUCE_APPLICATION_VERSION_STRING="2.0.0"
+        JucePlugin_VersionString="2.0.0"
+        JucePlugin_Name="Vocal Matcher")
+    target_link_libraries(VocalMatcherAppTests
+        PRIVATE
+            VMCore
+            VMBinaryData
+            juce::juce_audio_utils
         PUBLIC
             juce::juce_recommended_config_flags
             juce::juce_recommended_warning_flags)

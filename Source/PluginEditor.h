@@ -2,64 +2,72 @@
 
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "PluginProcessor.h"
+#include "ui/Panels.h"
 
-class EqCurveView : public juce::Component
-{
-public:
-    explicit EqCurveView (VocalMatcherProcessor& p) : proc (p) {}
-    void paint (juce::Graphics&) override;
-
-private:
-    float xForFreq (float f) const;
-    float yForDb (float db) const;
-    VocalMatcherProcessor& proc;
-};
-
+/** Fixed-layout UI (1040 x 712 design size) scaled to the window; aspect ratio is locked. */
 class VocalMatcherEditor : public juce::AudioProcessorEditor,
+                           public vmui::EditorHost,
                            private juce::Timer,
                            private juce::ChangeListener
 {
 public:
+    static constexpr int baseWidth = 1040, baseHeight = 712;
+
     explicit VocalMatcherEditor (VocalMatcherProcessor&);
     ~VocalMatcherEditor() override;
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    bool keyPressed (const juce::KeyPress&) override;
+
+    // EditorHost
+    void openDrawer (int spec) override;
+    void closeDrawer() override;
+    int openDrawerIndex() const override { return drawer != nullptr ? drawer->getSpecIndex() : -1; }
+    void chooseSourceFile (VocalMatcherProcessor::Source) override;
+    void showPresetMenu (juce::Component& target) override;
+    void showSettingsMenu (juce::Component& target) override;
+    void showInfo() override;
+    void setPage (int page) override;
 
 private:
+    class Content : public juce::Component
+    {
+    public:
+        explicit Content (VocalMatcherEditor& e) : editor (e) {}
+        void paint (juce::Graphics&) override;
+        void resized() override;
+        VocalMatcherEditor& editor;
+    };
+
     void timerCallback() override;
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
-    void refreshInfo();
-    void chooseFile (VocalMatcherProcessor::Slot slot);
-
-    struct Knob
-    {
-        juce::Slider slider;
-        juce::Label label;
-        std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
-    };
-    void addKnob (Knob& k, const juce::String& paramId, const juce::String& text);
-
-    struct Toggle
-    {
-        juce::ToggleButton button;
-        std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> attachment;
-    };
-    void addToggle (Toggle& t, const juce::String& paramId, const juce::String& text);
+    void refreshAll();
+    void updatePageVisibility();
+    void saveAs();
+    void savePreset();
+    void deleteCurrentUserPreset();
+    void importPreset();
+    void exportPreset();
+    void showError (const juce::String& title, const juce::String& message);
+    void setScale (float s);
+    juce::File currentUserPresetFile() const;
 
     VocalMatcherProcessor& proc;
-    juce::LookAndFeel_V4 lnf;
+    vmui::LookAndFeel laf;
+    Content content { *this };
+    juce::TooltipWindow tooltips { this, 700 };
 
-    juce::TextButton loadRefButton { "Load Reference..." }, loadMineButton { "Load My Vocal..." },
-        learnButton { "Learn From Playback" }, matchButton { "MATCH" };
-    juce::Label refLabel, mineLabel, statusLabel, summaryLabel;
-    EqCurveView curve;
-
-    Knob amount, deThr, deRatio, compThr, compRatio, compAtk, compRel, compMakeup, revSize, revDamp, revWet, output;
-    Toggle eqOn, deOn, compOn, revOn;
-
+    vmui::Header header;
+    vmui::AnalysisCard refCard, tgtCard;
+    vmui::MatchBar matchBar;
+    vmui::PageTabs tabs;
+    juce::OwnedArray<vmui::ModuleCard> cards;
+    vmui::Footer footer;
+    std::unique_ptr<vmui::Drawer> drawer;
+    vmui::InfoOverlay overlay;
     std::unique_ptr<juce::FileChooser> chooser;
-    juce::String lastStatus;
+    std::vector<vmui::Refreshable*> refreshables;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalMatcherEditor)
 };
