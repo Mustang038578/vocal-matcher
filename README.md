@@ -37,7 +37,7 @@ A complete vocal chain as a VST3 / AU / Standalone plug-in for macOS (Apple Sili
   - Knobs: Shift-drag for fine control, double-click to reset, right-click to type a value or lock a parameter.
 - Everything, including the analysis, last match, slots, locks and window size, is saved with your DAW project.
 
-**Latency:** 25 ms, reported to the host so it is compensated. That is 20 ms of pitch look-ahead plus 5 ms of limiter look-ahead (1200 samples at 48 kHz). It stays constant, including when bypassed.
+**Latency:** 30 ms, reported to the host so it is compensated. That is 25 ms of pitch look-ahead plus 5 ms of limiter look-ahead (1440 samples at 48 kHz). It stays constant, including when bypassed.
 
 ## Measured results
 

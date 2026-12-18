@@ -127,7 +127,7 @@ const out = path.join(ROOT, 'Source/generated');
 fs.mkdirSync(out, { recursive: true });
 const write = (f, c) => {
   const p = path.join(out, f);
-  const old = fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : null;
+  const old = fs.existsSync(p) ? fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n') : null; // tolerate CRLF checkouts
   if (process.argv.includes('--check')) { if (old !== c) { console.error(f + ' is out of date; run node tools/gen-cpp-tables.js'); process.exitCode = 1; } return; }
   if (old !== c) fs.writeFileSync(p, c);
   console.log((old === c ? 'unchanged ' : 'wrote ') + path.relative(ROOT, p));

@@ -170,6 +170,7 @@ static Features measure (const std::vector<float>& y, double fs, size_t skip)
     return analyze (d, true);
 }
 
+static PitchEngine::Stats lastStats;
 static std::vector<float> runEngine (const std::vector<float>& x, double fs, ParamSet p, int block = 512)
 {
     Engine e;
@@ -182,10 +183,54 @@ static std::vector<float> runEngine (const std::vector<float>& x, double fs, Par
         float* ch[2] = { l.data() + pos, r.data() + pos };
         e.process (ch, 2, n, p.data());
     }
+    lastStats = e.pitch.stats;
     return l;
 }
 
+static std::string statStr()
+{
+    const auto& s = lastStats;
+    return "grains " + std::to_string (s.grains) + " leftCut " + std::to_string (s.leftCut) + " rightCut " + std::to_string (s.rightCut)
+         + " noNext " + std::to_string (s.noNextMark) + " resync " + std::to_string (s.resyncs) + " starts " + std::to_string (s.starts) + " rewinds " + std::to_string (s.rewinds);
+}
+
 static double centsOff (double hz, double targetHz) { return 1200 * std::log2 (hz / targetHz); }
+
+struct Track { std::vector<double> hz; std::vector<double> clar; double hop = 0; };
+static Track fineTrack (const std::vector<float>& y, double fs, double hopSec = 0.005);
+static double pct (std::vector<double> v, double q);
+static double levelDb (const std::vector<float>& x, const std::vector<float>& y, double fs, int lat, bool hf);
+static bool statsClean() { return lastStats.leftCut == 0 && lastStats.rightCut == 0 && lastStats.resyncs == 0 && lastStats.starts <= 1; }
+static std::string statStr();
+
+// Per-frame distance of the output from the nearest semitone (cents), voiced frames only.
+static std::vector<double> gridDistances (const std::vector<float>& y, double fs, int lat)
+{
+    const Track t = fineTrack (std::vector<float> (y.begin() + lat, y.end()), fs);
+    std::vector<double> d;
+    for (double hz : t.hz)
+        if (hz > 0) { const double m = 69 + 12 * std::log2 (hz / 440); d.push_back (100 * std::abs (m - std::round (m))); }
+    return d;
+}
+
+// Per-frame shift error (cents) of y against x for a shift of st semitones; octave slips of the measurement folded.
+static std::vector<double> shiftErrors (const std::vector<float>& x, const std::vector<float>& y, double fs, int lat, double st)
+{
+    const Track tx = fineTrack (x, fs), ty = fineTrack (std::vector<float> (y.begin() + lat, y.end()), fs);
+    std::vector<double> err;
+    for (size_t i = 0; i < std::min (tx.hz.size(), ty.hz.size()); ++i)
+        if (tx.hz[i] > 0 && ty.hz[i] > 0)
+        {
+            double e = 1200 * std::log2 (ty.hz[i] / tx.hz[i]) - st * 100;
+            if (std::abs (e - 1200) < 100) e -= 1200; else if (std::abs (e + 1200) < 100) e += 1200;
+            err.push_back (std::abs (e));
+        }
+    return err;
+}
+static double fracAbove (const std::vector<double>& v, double lim)
+{
+    return v.empty() ? 1.0 : (double) std::count_if (v.begin(), v.end(), [lim] (double e) { return e > lim; }) / (double) v.size();
+}
 
 static void testPitch()
 {
@@ -256,9 +301,10 @@ static void testPitch()
             const double cr = F1.centroidHz / F0.centroidHz;
             check (std::abs (pc) < 8 && cr > 1.12, "Formant +5 st: centroid x" + std::to_string (cr) + ", pitch moved " + std::to_string (pc) + " ct" + tag);
         }
-        // 6) Retune speed: 60 ms is slower than 0 ms (pitch at 40 ms after a note change)
+        // 6) Retune speed: 60 ms is slower than 0 ms. The voice moves from 30 ct sharp of A3 to 30 ct flat
+        //    of B3, so the needed correction swings from -30 to +30 ct at the note change.
         {
-            auto x = synthVoice (fs, 2.0, [] (double t) { return t < 1.0 ? 220.0 * std::pow (2.0, 30 / 1200.0) : 246.94 * std::pow (2.0, 30 / 1200.0); });
+            auto x = synthVoice (fs, 2.0, [] (double t) { return t < 1.0 ? 220.0 * std::pow (2.0, 30 / 1200.0) : 246.94 * std::pow (2.0, -30 / 1200.0); });
             auto run = [&] (double retune)
             {
                 ParamSet p = base;
@@ -272,7 +318,48 @@ static void testPitch()
                 return centsOff (F.medianHz, 246.94);
             };
             const double hard = run (0), slow = run (60);
-            check (std::abs (hard) < 8 && slow > hard + 5, "Retune 0 ms is corrected at once (" + std::to_string (hard) + " ct), 60 ms lags (" + std::to_string (slow) + " ct)" + tag);
+            check (std::abs (hard) < 8 && slow < hard - 5, "Retune 0 ms is corrected at once (" + std::to_string (hard) + " ct), 60 ms lags (" + std::to_string (slow) + " ct)" + tag);
+        }
+        Engine probe;
+        probe.prepare (fs, 512);
+        const int lat = probe.getLatencySamples();
+        // 7) Hard tune flattens vibrato: +-30 ct at 5.5 Hz plus slow drift must land on the note grid
+        {
+            auto x = synthVoice (fs, 3.0, [] (double t) { return 196.0 * std::pow (2.0, (30 * std::sin (2 * kPi * 5.5 * t) + 12 * std::sin (2 * kPi * 0.3 * t)) / 1200.0); });
+            ParamSet p = base;
+            p[autotune_on] = 1; p[autotune_retune] = 0; p[autotune_humanize] = 0; p[autotune_transition] = 0; p[autotune_scale] = 2;
+            const auto y = runEngine (x, fs, p);
+            const auto d = gridDistances (y, fs, lat);
+            check (pct (d, 0.9) < 3 && statsClean(), "Hard tune flattens 5.5 Hz vibrato: 90 % of frames within " + std::to_string (pct (d, 0.9))
+                                                         + " ct of the note (input median " + std::to_string (pct (gridDistances (x, fs, 0), 0.5)) + " ct)" + tag);
+        }
+        // 8) Transparent when active but not shifting: output = input delayed (perfect PSOLA reconstruction)
+        {
+            auto x = synthVoice (fs, 2.0, [] (double t) { return 150.0 * std::pow (2.0, 40 * std::sin (2 * kPi * 4 * t) / 1200.0); });
+            ParamSet p = base;
+            p[shifter_on] = 1; p[shifter_formant] = 0.0001f;
+            const auto y = runEngine (x, fs, p);
+            double se = 0, sx = 0;
+            for (size_t i = (size_t) (0.1 * fs); i + (size_t) lat < x.size(); ++i) { const double e = y[i + (size_t) lat] - x[i]; se += e * e; sx += (double) x[i] * x[i]; }
+            const double r = 10 * std::log10 (se / sx);
+            check (r < -40 && statsClean(), "Engine active with no shift is transparent: residual " + std::to_string (r) + " dB" + tag);
+        }
+        // 9) Shifter -12..+12 st: pitch error, level and no truncated grains (glitch sources)
+        {
+            auto x = synthVoice (fs, 2.0, [] (double t) { return 180.0 * std::pow (2.0, 25 * std::sin (2 * kPi * 5 * t) / 1200.0); });
+            double worstErr = 0, worstLvl = 0;
+            bool clean = true;
+            for (double st : { -12.0, -7.0, -3.0, 3.0, 7.0, 12.0 })
+            {
+                ParamSet p = base;
+                p[shifter_on] = 1; p[shifter_pitch] = (float) st;
+                const auto y = runEngine (x, fs, p);
+                clean = clean && statsClean();
+                worstErr = std::max (worstErr, pct (shiftErrors (x, y, fs, lat, st), 0.9));
+                worstLvl = std::max (worstLvl, std::abs (levelDb (x, y, fs, lat, false)));
+            }
+            check (worstErr < 5 && worstLvl < 1.5 && clean, "Shifter -12..+12 st with vibrato: 90 % of frames within " + std::to_string (worstErr)
+                                                               + " ct, level within " + std::to_string (worstLvl) + " dB, no truncated grains" + tag);
         }
     }
 }
@@ -450,10 +537,25 @@ static void testRealVocal (const std::string& file)
     {
         ParamSet p = base;
         p[shifter_on] = 1; p[shifter_pitch] = (float) st;
-        const auto sh = segmentShifts (x, runEngine (x, fs, p), fs, lat, false);
+        const auto y = runEngine (x, fs, p);
+        const bool clean = statsClean();
+        const auto sh = segmentShifts (x, y, fs, lat, false);
         const double med = sh.empty() ? 1e9 : sh[sh.size() / 2];
         check (std::abs (med - st * 100) < 15, "shifter " + std::to_string ((int) st) + " st on a real vocal: median " + std::to_string (med)
                                                    + " ct over " + std::to_string (sh.size()) + " voiced segments");
+        const auto err = shiftErrors (x, y, fs, lat, st);
+        check (pct (err, 0.5) < 4 && fracAbove (err, 50) < 0.03 && clean,
+               "shifter " + std::to_string ((int) st) + " st, frame by frame: median error " + std::to_string (pct (err, 0.5)) + " ct, "
+                   + std::to_string (100 * fracAbove (err, 50)) + " % of " + std::to_string (err.size()) + " frames missed (>50 ct), " + statStr());
+    }
+    {
+        ParamSet p = base;
+        p[autotune_on] = 1; p[autotune_retune] = 0; p[autotune_humanize] = 0; p[autotune_transition] = 0; p[autotune_scale] = 2;
+        const auto y = runEngine (x, fs, p);
+        const bool clean = statsClean();
+        const auto dIn = gridDistances (x, fs, 0), dOut = gridDistances (y, fs, lat);
+        check (pct (dOut, 0.5) < 3 && clean, "hard tune (0 ms, no transition), frame by frame: median distance from the note "
+                                                  + std::to_string (pct (dIn, 0.5)) + " -> " + std::to_string (pct (dOut, 0.5)) + " ct, " + statStr());
     }
     ParamSet p = base;
     const auto dry = segmentShifts (x, runEngine (x, fs, p), fs, lat, true);
@@ -466,9 +568,7 @@ static void testRealVocal (const std::string& file)
 
 // ---------------------------------------------------------------------------------------------
 // --pitchreport FILE : detailed measurements (no pass/fail) used while tuning the pitch engine.
-struct Track { std::vector<double> hz; std::vector<double> clar; double hop = 0; };
-
-static Track fineTrack (const std::vector<float>& y, double fs, double hopSec = 0.005)
+static Track fineTrack (const std::vector<float>& y, double fs, double hopSec)
 {
     // full-rate YIN, 30 ms window, threshold 0.1; hz = 0 where not clearly periodic
     Track t;
@@ -538,6 +638,20 @@ static int clickCount (const std::vector<float>& x, const std::vector<float>& y,
     return clicks;
 }
 
+// Output level re input (dB), whole signal or only above 5 kHz.
+static double levelDb (const std::vector<float>& x, const std::vector<float>& y, double fs, int lat, bool hf)
+{
+    Biquad hx1 = Biquad::make (BqType::hp, fs, 5000, 0, 0.707), hx2 = hx1, hy1 = hx1, hy2 = hx1;
+    double ex = 0, ey = 0;
+    for (size_t i = 0; i + (size_t) lat < y.size(); ++i)
+    {
+        double a = x[i], b = y[i + (size_t) lat];
+        if (hf) { a = hx2.tick (hx1.tick (a)); b = hy2.tick (hy1.tick (b)); }
+        ex += a * a; ey += b * b;
+    }
+    return 10 * std::log10 ((ey + 1e-20) / (ex + 1e-20));
+}
+
 static void pitchReport (const std::string& file)
 {
     AudioData d;
@@ -549,7 +663,7 @@ static void pitchReport (const std::string& file)
         inputs.push_back ({ "real vocal", std::vector<float> (d.channels[0].begin(), d.channels[0].begin() + (long) std::min (d.length(), (size_t) (30 * fs))) });
     }
     // synthetic: 196 Hz +- 60 ct vibrato at 5.5 Hz, slow drift, glide between notes
-    inputs.push_back ({ "synthetic vibrato", synthVoice (fs, 4.0, [] (double t) { return 196.0 * std::pow (2.0, (60 * std::sin (2 * kPi * 5.5 * t) + 30 * std::sin (2 * kPi * 0.3 * t)) / 1200.0); }) });
+    inputs.push_back ({ "synthetic vibrato", synthVoice (fs, 4.0, [] (double t) { return 196.0 * std::pow (2.0, (30 * std::sin (2 * kPi * 5.5 * t) + 12 * std::sin (2 * kPi * 0.3 * t)) / 1200.0); }) });
     inputs.push_back ({ "synthetic low male 95 Hz", synthVoice (fs, 3.0, [] (double t) { return 95.0 * std::pow (2.0, 35 * std::sin (2 * kPi * 0.7 * t) / 1200.0); }, 600) });
     inputs.push_back ({ "synthetic high 620 Hz", synthVoice (fs, 3.0, [] (double t) { return 620.0 * std::pow (2.0, 35 * std::sin (2 * kPi * 0.7 * t) / 1200.0); }, 1100) });
 
@@ -563,10 +677,11 @@ static void pitchReport (const std::string& file)
         std::cout << "\n== " << name << " (" << x.size() / fs << " s @ " << fs << ")\n";
         const Track tx = fineTrack (x, fs);
         // Auto-Tune hard chromatic: distance from grid per frame
-        for (double retune : { 0.0, 25.0 })
+        for (double retune : { 0.0, -1.0, 25.0 })
         {
             ParamSet p = base;
-            p[autotune_on] = 1; p[autotune_retune] = (float) retune; p[autotune_humanize] = 0; p[autotune_scale] = 2;
+            p[autotune_on] = 1; p[autotune_retune] = (float) std::max (0.0, retune); p[autotune_humanize] = 0; p[autotune_scale] = 2;
+            if (retune < 0) p[autotune_transition] = 0; // -1 = hard tune with no note-transition glide
             const auto y = runEngine (x, fs, p);
             std::vector<float> ya (y.begin() + lat, y.end());
             const Track ty = fineTrack (ya, fs);
@@ -583,7 +698,7 @@ static void pitchReport (const std::string& file)
             }
             std::cout << "  autotune retune " << retune << " ms: grid dist in med " << pct (dIn, 0.5) << " / out med " << pct (dOut, 0.5)
                       << " p90 " << pct (dOut, 0.9) << " p99 " << pct (dOut, 0.99) << " ct; frame jitter med " << pct (jit, 0.5) << " p95 " << pct (jit, 0.95)
-                      << "; voiced frames " << dOut.size() << "/" << tx.hz.size() << "; clicks " << clickCount (x, y, fs, lat) << "\n";
+                      << "; voiced frames " << dOut.size() << "/" << tx.hz.size() << "; " << statStr() << "\n";
         }
         for (double st : { -12.0, -7.0, -3.0, 3.0, 7.0, 12.0 })
         {
@@ -600,9 +715,13 @@ static void pitchReport (const std::string& file)
                     // the measurement may pick an octave of the true pitch
                     if (std::abs (e - 1200) < 100) e -= 1200; else if (std::abs (e + 1200) < 100) e += 1200;
                     err.push_back (std::abs (e));
+                    if (std::getenv ("VM_DEBUG_BAD") && st == 3 && std::abs (e) > 50)
+                        std::cout << "    bad t=" << i * tx.hop << " in " << tx.hz[i] << " (cl " << tx.clar[i] << ") out " << ty.hz[i] << " err " << e << "\n";
                 }
+            const double bad = (double) std::count_if (err.begin(), err.end(), [] (double e) { return e > 50; }) / std::max<size_t> (1, err.size());
             std::cout << "  shifter " << st << " st: |error| med " << pct (err, 0.5) << " p90 " << pct (err, 0.9) << " ct over " << err.size()
-                      << " frames; clicks " << clickCount (x, y, fs, lat) << "\n";
+                      << " frames, " << 100 * bad << " % off by >50 ct; level " << levelDb (x, y, fs, lat, false) << " dB, >5k " << levelDb (x, y, fs, lat, true)
+                      << " dB; " << statStr() << "\n";
         }
         {
             ParamSet p = base;
@@ -611,7 +730,7 @@ static void pitchReport (const std::string& file)
             int k = 0;
             double se = 0, sx = 0;
             for (size_t i = 0; i + (size_t) lat < x.size(); ++i) { const double e = y[i + (size_t) lat] - x[i]; se += e * e; sx += (double) x[i] * x[i]; ++k; }
-            std::cout << "  engine on, no shift: residual vs dry " << 10 * std::log10 (se / std::max (1e-20, sx)) << " dB; clicks " << clickCount (x, y, fs, lat) << "\n";
+            std::cout << "  engine on, no shift: residual vs dry " << 10 * std::log10 (se / std::max (1e-20, sx)) << " dB; " << statStr() << "\n";
         }
     }
 }

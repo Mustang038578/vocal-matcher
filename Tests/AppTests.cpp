@@ -136,7 +136,7 @@ private:
             check (p.getParameters().size() == kNumParams, "host sees " + juce::String (p.getParameters().size()) + " parameters (expected " + juce::String (kNumParams) + ")");
             juce::String bad;
             check (p.preset.id == "default-match" && matchesPreset (p, presetIndexById ("default-match"), 1, {}, defaultParams(), bad), "starts on Default Match (Medium) " + bad);
-            check (p.getLatencySamples() == 1200, "latency at 48 kHz = " + juce::String (p.getLatencySamples()) + " samples (25 ms)");
+            check (p.getLatencySamples() == 1440, "latency at 48 kHz = " + juce::String (p.getLatencySamples()) + " samples (30 ms)");
             check (p.getNumPrograms() == kNumPresets && p.getProgramName (6) == juce::String (kPresets[6].name), "host programs = factory presets");
             // every parameter's text round trip
             bool ok = true;

@@ -1,0 +1,7 @@
+# Keep LF line endings on every platform (the generated tables are compared byte for byte in CI,
+# and the Windows runner would otherwise check text files out with CRLF).
+* text=auto eol=lf
+*.flac binary
+*.ttf binary
+*.png binary
+*.wav binary
