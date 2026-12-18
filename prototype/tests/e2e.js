@@ -88,7 +88,7 @@ function compareGeom(base, now, label, opts) {
 
   /* ---------- presets through the menu ---------- */
   const ids = await S(() => VM.presets.ids());
-  check('preset database has 21 presets', ids.length === 21, ids.length);
+  check('preset database has 26 presets', ids.length === 26, ids.length);
   let menuOk = 0;
   const menuBad = [];
   for (let i = 0; i < ids.length; i++) {

@@ -8,7 +8,7 @@ const R = path.resolve(__dirname, '..');
 const P = require(R + '/js/params.js');
 const PR = require(R + '/js/presets.js');
 
-const LABEL = { D: 'Documented', W: 'Widely described', I: 'Inference' };
+const LABEL = { D: 'Documented', W: 'Widely described', I: 'Inference', M: 'Measured' };
 const fmtV = (id, v) => (P.def(id).type === 'bool' ? (v ? 'On' : 'Off') : P.format(id, v));
 
 /* ---------------- PRESETS.md ---------------- */
@@ -16,13 +16,15 @@ let md = `# Vocal Matcher V2 — Preset Library
 
 _Generated from \`js/presets.js\` by \`tests/gen-docs.js\` — do not edit by hand._
 
-${PR.list().length} presets: ${PR.list('Factory').length} Factory + ${PR.list('Underground').length} Underground. Each preset is a **complete** configuration
+${PR.list().length} presets: ${PR.list('Factory').length} Factory + ${PR.list('Underground').length} Underground + ${PR.list('Westwood').length} Westwood. Each preset is a **complete** configuration
 (every preset parameter has an explicit value) and has three variants: **Natural**, **Medium** (the base preset) and **Aggressive**.
 
 **How to read this**
-- Artist/genre presets are *inspired by traits described in written sources* (see \`docs/RESEARCH-NOTES.md\`). The artists' real vocal chains are
-  not published (partial exceptions: Future / Seth Firkins and Central Cee / Sean Donoghue). **No audio was listened to** when designing them.
-- Reference labels: **Documented** = a cited source says it · **Widely described** = several secondary sources / reviews · **Inference** = engineering interpretation.
+- Factory and Underground artist/genre presets are *inspired by traits described in written sources* (see \`docs/RESEARCH-NOTES.md\`). The artists' real vocal chains are
+  not published (partial exceptions: Future / Seth Firkins and Central Cee / Sean Donoghue). **No audio was used** when designing them.
+- The **Westwood** collection is different: it was built from **measurements** of the official 30-second previews of 8 Westwood songs (vocals separated
+  from the mix, compared with 7 genre songs run through the same pipeline). Nobody listened to them; the numbers come from analysis. See \`docs/WESTWOOD-RESEARCH.md\`.
+- Reference labels: **Documented** = a cited source says it · **Widely described** = several secondary sources / reviews · **Inference** = engineering interpretation · **Measured** = measured from audio (Westwood collection only).
 - **Key / Scale are never set by a preset** (they depend on your song). Set them on the Auto-Tune card, or let Match estimate them (applied only at ≥ 60 % confidence).
 - **Output trim is calibrated**: every preset/variant was rendered on two test vocals normalised to -20 LUFS; the trim brings the result back to the input
   loudness (unity), and the end-of-chain safety limiter keeps peaks ≤ -1 dBFS. Re-run \`tests/calibrate-output.js\` after editing presets.

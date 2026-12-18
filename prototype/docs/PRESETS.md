@@ -2,13 +2,15 @@
 
 _Generated from `js/presets.js` by `tests/gen-docs.js` — do not edit by hand._
 
-21 presets: 6 Factory + 15 Underground. Each preset is a **complete** configuration
+26 presets: 6 Factory + 14 Underground + 6 Westwood. Each preset is a **complete** configuration
 (every preset parameter has an explicit value) and has three variants: **Natural**, **Medium** (the base preset) and **Aggressive**.
 
 **How to read this**
-- Artist/genre presets are *inspired by traits described in written sources* (see `docs/RESEARCH-NOTES.md`). The artists' real vocal chains are
-  not published (partial exceptions: Future / Seth Firkins and Central Cee / Sean Donoghue). **No audio was listened to** when designing them.
-- Reference labels: **Documented** = a cited source says it · **Widely described** = several secondary sources / reviews · **Inference** = engineering interpretation.
+- Factory and Underground artist/genre presets are *inspired by traits described in written sources* (see `docs/RESEARCH-NOTES.md`). The artists' real vocal chains are
+  not published (partial exceptions: Future / Seth Firkins and Central Cee / Sean Donoghue). **No audio was used** when designing them.
+- The **Westwood** collection is different: it was built from **measurements** of the official 30-second previews of 8 Westwood songs (vocals separated
+  from the mix, compared with 7 genre songs run through the same pipeline). Nobody listened to them; the numbers come from analysis. See `docs/WESTWOOD-RESEARCH.md`.
+- Reference labels: **Documented** = a cited source says it · **Widely described** = several secondary sources / reviews · **Inference** = engineering interpretation · **Measured** = measured from audio (Westwood collection only).
 - **Key / Scale are never set by a preset** (they depend on your song). Set them on the Auto-Tune card, or let Match estimate them (applied only at ≥ 60 % confidence).
 - **Output trim is calibrated**: every preset/variant was rendered on two test vocals normalised to -20 LUFS; the trim brings the result back to the input
   loudness (unity), and the end-of-chain safety limiter keeps peaks ≤ -1 dBFS. Re-run `tests/calibrate-output.js` after editing presets.
@@ -24,7 +26,6 @@ _Generated from `js/presets.js` by `tests/gen-docs.js` — do not edit by hand._
 | [Lo-Fi Texture](#lofi-texture) | Factory | Band-limited, characterful, cassette-like. |
 | [SL4YER Rage](#slayr-rage) | Underground | Audible hard-ish Auto-Tune drenched in bright reverb, firm and forward against loud 808s. |
 | [Prettifun Plugg](#prettifun-plugg) | Underground | Playful, bright, airy pluggnB with a subtle formant lift — the high voice itself is performed. |
-| [Westwood Emo](#westwood-emo) | Underground | Sung, emotional melodic rap: clearly tuned but keeping the cracks, lush ambience. |
 | [Chipmunk Lead](#chipmunk-lead) | Underground | Pitched-up character voice: +5 st with partial formant follow, hard-tuned. |
 | [Drill Rage](#drill-rage) | Underground | Drill punch with a light rage sheen: tuning only on held notes, gritty and upfront. |
 | [Plugg Bells](#plugg-bells) | Underground | Soft, smooth, clearly tuned pluggnB with a dreamy plate and filtered delay. |
@@ -37,6 +38,12 @@ _Generated from `js/presets.js` by `tests/gen-docs.js` — do not edit by hand._
 | [Reggaeton Auto](#reggaeton-auto) | Underground | Polished, bright, audibly tuned lead with loosely-aligned stacked doubles. |
 | [Drill Dark](#drill-dark) | Underground | Dry, dark-but-intelligible, upfront drill vocal — tuning off. |
 | [Trap Sing](#trap-sing) | Underground | Always-on, melodic tuning into a warm tube front end with a quarter-note delay and plate. |
+| [Westwood Core](#westwood-emo) | Westwood | The shared Westwood signature: melodic, clearly tuned, tight low end with body, extra air, wide doubles, mostly dry. |
+| [Westwood Rhythmic Dark](#westwood-rhythmic-dark) | Westwood | The darker, rhythm-first reading of "Legroom" and "The Man": forward and dry, looser tuning, less air. |
+| [Westwood Polished Melody](#westwood-polished-melody) | Westwood | The tight, glossy melodic reading of "Ur All Mine" and "Separation": the hardest tuning of the set, bright and wide. |
+| [Westwood Wide Ambient](#westwood-wide-ambient) | Westwood | The spacious reading of "Right Now" and "Something 2 Prove": widest image, longest ambience, scooped mids, most air. |
+| [Westwood Emotional](#westwood-emotional) | Westwood | The dynamic reading of "Crying Alive": light compression that keeps the performance's swings, warm body, natural-sounding tuning. |
+| [Westwood Punch](#westwood-punch) | Westwood | The focused reading of "JUST TOUCHED DOWN": narrow and centred, lean low end, firm fast compression, dry. |
 
 
 ---
@@ -882,117 +889,6 @@ _Generated from `js/presets.js` by `tests/gen-docs.js` — do not edit by hand._
 | `global.output` | +4.0 dB | +4.0 dB | +4.0 dB |
 | `global.ceiling` | -1.0 dB | -1.0 dB | -1.0 dB |
 | `global.width` | 110% | 110% | 110% |
-
-◆ = differs between variants.
-</details>
-
----
-
-<a id="westwood-emo"></a>
-## Westwood Emo
-
-- **ID:** `westwood-emo` · **Category:** Underground · **Preset version:** 2
-- **Artist reference:** IDENTIFICATION UNCERTAIN — generic emo-rap preset (see notes)
-- **⚠ Identification uncertain** — see RESEARCH-NOTES §3. Kept as a generic emo-rap preset under its original name for compatibility.
-- **Sonic identity:** Sung, emotional melodic rap: clearly tuned but keeping the cracks, lush ambience.
-- **Intended use:** Melodic emo-rap / sung trap hooks.
-- **Description:** Generic emo-rap reading (artist not confirmed): retune 15 ms, medium humanize; warm-but-present EQ; 3:1 compression; light tape; lush 2.2 s hall and 1/4 delay; light doubles.
-- **Recommended input:** Sung melodic vocal; set Key/Scale to the beat.
-- **Mix recommendations:** For a cleaner, brighter (hyperpop-leaning) reading, use the Natural variant and raise High.
-- **Limitations:** Not tied to a confirmed artist. Name kept for compatibility with the original preset list.
-- **Key / scale:** Song key — not documented.
-
-**Reference characteristics**
-
-- _Documented_ — Artist behind the supplied Genius link could not be confirmed; sources found do not describe the likely candidate as emo.
-- _Documented_ — Emo rap: trap beats with vocals that are "usually sung" (Wikipedia: Emo rap).
-- _Inference_ — Processing values are generic emo-rap interpretation, not artist-specific.
-
-**Processing chain (Medium)**
-
-1. Auto-Tune (retune 15 ms, humanize 40 %, amount 100 %)
-2. EQ (HPF 85 Hz, low 1 dB @ 200 Hz, mid 2 dB @ 3500 Hz, high 2 dB @ 12000 Hz)
-3. De-esser (6500 Hz, 35 %)
-4. Compressor (-24 dB, 3:1, 10/150 ms, +2.5 dB)
-5. Saturation (tape, drive 12 %, mix 35 %)
-6. Doubler (18 %, ±8 ct)
-7. Delay (1/4, 10 %, fb 30 %)
-8. Reverb (2.2 s, 22 %, pre 30 ms)
-9. Output 3.5 dB
-
-<details><summary>All parameter values (Natural / Medium / Aggressive)</summary>
-
-| Parameter | Natural | Medium | Aggressive |
-|---|---|---|---|
-| `autotune.on` | On | On | On |
-| `autotune.amount` | 100% | 100% | 100% |
-| `autotune.retune` ◆ | 25 ms | 15 ms | 6 ms |
-| `autotune.humanize` ◆ | 55% | 40% | 20% |
-| `autotune.vibrato` | 0% | 0% | 0% |
-| `autotune.vibratoRate` | 5.5 Hz | 5.5 Hz | 5.5 Hz |
-| `autotune.formantPreserve` | On | On | On |
-| `autotune.transition` | 40 ms | 40 ms | 40 ms |
-| `shifter.on` | Off | Off | Off |
-| `shifter.pitch` | +0.0 st | +0.0 st | +0.0 st |
-| `shifter.formant` | +0.0 st | +0.0 st | +0.0 st |
-| `shifter.bitMode` | Off | Off | Off |
-| `shifter.bitDepth` | 16 bit | 16 bit | 16 bit |
-| `shifter.srReduce` | 1x | 1x | 1x |
-| `shifter.character` | warm | warm | warm |
-| `shifter.bitMix` | 100% | 100% | 100% |
-| `shifter.glide` | 0 ms | 0 ms | 0 ms |
-| `shifter.wobble` | Off | Off | Off |
-| `shifter.wobbleRate` | 4.0 Hz | 4.0 Hz | 4.0 Hz |
-| `shifter.wobbleDepth` | 0 ct | 0 ct | 0 ct |
-| `eq.on` | On | On | On |
-| `eq.hpf` | 85 Hz | 85 Hz | 85 Hz |
-| `eq.lowGain` | +1.0 dB | +1.0 dB | +1.0 dB |
-| `eq.lowFreq` | 200 Hz | 200 Hz | 200 Hz |
-| `eq.midGain` | +2.0 dB | +2.0 dB | +2.0 dB |
-| `eq.midFreq` | 3.5 kHz | 3.5 kHz | 3.5 kHz |
-| `eq.midQ` | Q 0.80 | Q 0.80 | Q 0.80 |
-| `eq.highGain` ◆ | +2.5 dB | +2.0 dB | +2.0 dB |
-| `eq.highFreq` | 12.0 kHz | 12.0 kHz | 12.0 kHz |
-| `eq.lpf` | 20.0 kHz | 20.0 kHz | 20.0 kHz |
-| `deess.on` | On | On | On |
-| `deess.freq` | 6.5 kHz | 6.5 kHz | 6.5 kHz |
-| `deess.amount` | 35% | 35% | 35% |
-| `deess.width` | 1.0 oct | 1.0 oct | 1.0 oct |
-| `comp.on` | On | On | On |
-| `comp.threshold` ◆ | -24 dB | -24 dB | -27 dB |
-| `comp.ratio` ◆ | 3.0:1 | 3.0:1 | 4.0:1 |
-| `comp.attack` | 10 ms | 10 ms | 10 ms |
-| `comp.release` | 150 ms | 150 ms | 150 ms |
-| `comp.makeup` | 2.5 dB | 2.5 dB | 2.5 dB |
-| `comp.knee` | 6 dB | 6 dB | 6 dB |
-| `comp.mix` | 100% | 100% | 100% |
-| `sat.on` | On | On | On |
-| `sat.drive` ◆ | 12% | 12% | 22% |
-| `sat.mix` | 35% | 35% | 35% |
-| `sat.tone` | +0.0 dB | +0.0 dB | +0.0 dB |
-| `sat.character` | tape | tape | tape |
-| `double.on` ◆ | Off | On | On |
-| `double.mix` ◆ | 18% | 18% | 28% |
-| `double.detune` | 8 ct | 8 ct | 8 ct |
-| `double.delay` | 20 ms | 20 ms | 20 ms |
-| `double.width` | 80% | 80% | 80% |
-| `chorus.on` | Off | Off | Off |
-| `chorus.mix` | 0% | 0% | 0% |
-| `chorus.rate` | 0.8 Hz | 0.8 Hz | 0.8 Hz |
-| `chorus.depth` | 30% | 30% | 30% |
-| `delay.on` | On | On | On |
-| `delay.mix` | 10% | 10% | 10% |
-| `delay.division` | 1/4 | 1/4 | 1/4 |
-| `delay.feedback` | 30% | 30% | 30% |
-| `delay.tone` | 4.5 kHz | 4.5 kHz | 4.5 kHz |
-| `reverb.on` | On | On | On |
-| `reverb.mix` ◆ | 16% | 22% | 28% |
-| `reverb.decay` | 2.2 s | 2.2 s | 2.2 s |
-| `reverb.predelay` | 30 ms | 30 ms | 30 ms |
-| `reverb.tone` ◆ | 8.5 kHz | 6.5 kHz | 6.5 kHz |
-| `global.output` ◆ | +4.0 dB | +3.5 dB | +6.5 dB |
-| `global.ceiling` | -1.0 dB | -1.0 dB | -1.0 dB |
-| `global.width` | 100% | 100% | 100% |
 
 ◆ = differs between variants.
 </details>
@@ -2299,6 +2195,704 @@ _Generated from `js/presets.js` by `tests/gen-docs.js` — do not edit by hand._
 | `reverb.predelay` | 25 ms | 25 ms | 25 ms |
 | `reverb.tone` | 7.0 kHz | 7.0 kHz | 7.0 kHz |
 | `global.output` ◆ | +4.0 dB | +4.0 dB | +6.5 dB |
+| `global.ceiling` | -1.0 dB | -1.0 dB | -1.0 dB |
+| `global.width` | 100% | 100% | 100% |
+
+◆ = differs between variants.
+</details>
+
+---
+
+<a id="westwood-emo"></a>
+## Westwood Core
+
+- **ID:** `westwood-emo` · **Category:** Westwood · **Preset version:** 3
+- **Artist reference:** Westwood (Spotify artist 3ROUUVgC0l5pYp3wLQQ05v · Apple Music artist 1719387562)
+- **Sonic identity:** The shared Westwood signature: melodic, clearly tuned, tight low end with body, extra air, wide doubles, mostly dry.
+- **Intended use:** Starting point for any Westwood-style melodic rap / pop-rap vocal.
+- **Description:** Medians across all 8 reference songs: Auto-Tune 12 ms with 60 % humanize and instant note changes; HPF 140 Hz, +1 dB body at 250 Hz, -1 dB at 1.4 kHz, +4.5 dB air at 10 kHz; light de-essing; 4:1 compression; light tape; 30 % doubler with 120 % width; short, low reverb.
+- **Recommended input:** Dry, close-mic melodic vocal; mid-to-high register suits it best (measured median F0 of the reference vocals: 255 Hz).
+- **Mix recommendations:** Pick a song-specific Westwood preset for a closer reading. Press Match with a Westwood song loaded as the reference to fit EQ and dynamics to your voice.
+- **Limitations:** Derived from 30-second previews (which section of each song is unknown), separated from full mixes. Auto-Tune is not rendered as audio in the browser prototype. The plugin tunes to A = 440 Hz; Westwood's released vocals sit ~48 cents off that grid, so on a standard-tuned beat leave Key/Scale to your beat.
+- **Key / scale:** Your beat's key (the reference songs' keys could not be determined reliably).
+
+**Reference characteristics**
+
+- _Measured_ — All 8 reference previews show pitch correction: 72–91 % of voiced 10 ms frames lie within ±15 cents of a semitone grid (genre baseline median 80 %; dry untuned test vocals 33–36 %, unchanged by the separation step).
+- _Measured_ — Versus the genre baseline (median of 8 vs 7 songs): -7 dB at 98 Hz and -10 dB at 124 Hz (tight low end), +2 to +3 dB at 200–260 Hz (body), +3 dB at 9.8 kHz and +6 dB at 12.5 kHz (air); centroid 1527 vs 1355 Hz.
+- _Measured_ — Wider vocal image than the baseline: side/mid -10.3 dB vs -15.7 dB (stacked doubles / stereo layers; the analysis cannot tell doubles from harmonies or stereo FX).
+- _Measured_ — Every song's pitch grid sits about 48 cents (≈ a quarter-tone) off A = 440 Hz; baseline songs measure 0–1 cents. Cause unknown (beat tuning or whole-mix pitch change).
+- _Documented_ — Listing sites tag "Glamour" as Pop Rap / Contemporary R&B / Electronic / Rage (Rate Your Music); Apple Music files Westwood under Pop.
+- _Inference_ — Parameter values translate the measurements into this plugin's modules (EQ bands locked at 250 Hz / 1.4 kHz / 10 kHz, Auto-Tune fitted with the plugin's own correction model).
+- _Measured_ — Auto-Tune fit, median of the 8 per-song fits: retune 12 ms, humanize 60 %, transition 0 ms (per-song fits reproduce each song's measured in-tune ratio and in-note steadiness).
+- _Measured_ — Match engine vs the baseline: 0 % reverb proposed for 6 of 8 songs, compression ratio 1.5–3.8:1 (median 2.6:1) on top of already-finished vocals.
+
+**Processing chain (Medium)**
+
+1. Auto-Tune (retune 12 ms, humanize 60 %, amount 100 %)
+2. EQ (HPF 140 Hz, low 1 dB @ 250 Hz, mid -1 dB @ 1400 Hz, high 4.5 dB @ 10000 Hz)
+3. De-esser (7000 Hz, 25 %)
+4. Compressor (-25 dB, 4:1, 8/120 ms, +3 dB)
+5. Saturation (tape, drive 12 %, mix 35 %)
+6. Doubler (30 %, ±8 ct)
+7. Reverb (1.4 s, 5 %, pre 25 ms)
+8. Output 5 dB
+
+<details><summary>All parameter values (Natural / Medium / Aggressive)</summary>
+
+| Parameter | Natural | Medium | Aggressive |
+|---|---|---|---|
+| `autotune.on` | On | On | On |
+| `autotune.amount` | 100% | 100% | 100% |
+| `autotune.retune` ◆ | 22 ms | 12 ms | 4 ms |
+| `autotune.humanize` ◆ | 65% | 60% | 25% |
+| `autotune.vibrato` | 0% | 0% | 0% |
+| `autotune.vibratoRate` | 5.5 Hz | 5.5 Hz | 5.5 Hz |
+| `autotune.formantPreserve` | On | On | On |
+| `autotune.transition` | 0 ms | 0 ms | 0 ms |
+| `shifter.on` | Off | Off | Off |
+| `shifter.pitch` | +0.0 st | +0.0 st | +0.0 st |
+| `shifter.formant` | +0.0 st | +0.0 st | +0.0 st |
+| `shifter.bitMode` | Off | Off | Off |
+| `shifter.bitDepth` | 16 bit | 16 bit | 16 bit |
+| `shifter.srReduce` | 1x | 1x | 1x |
+| `shifter.character` | warm | warm | warm |
+| `shifter.bitMix` | 100% | 100% | 100% |
+| `shifter.glide` | 0 ms | 0 ms | 0 ms |
+| `shifter.wobble` | Off | Off | Off |
+| `shifter.wobbleRate` | 4.0 Hz | 4.0 Hz | 4.0 Hz |
+| `shifter.wobbleDepth` | 0 ct | 0 ct | 0 ct |
+| `eq.on` | On | On | On |
+| `eq.hpf` | 140 Hz | 140 Hz | 140 Hz |
+| `eq.lowGain` | +1.0 dB | +1.0 dB | +1.0 dB |
+| `eq.lowFreq` | 250 Hz | 250 Hz | 250 Hz |
+| `eq.midGain` | -1.0 dB | -1.0 dB | -1.0 dB |
+| `eq.midFreq` | 1.4 kHz | 1.4 kHz | 1.4 kHz |
+| `eq.midQ` | Q 1.00 | Q 1.00 | Q 1.00 |
+| `eq.highGain` ◆ | +3.0 dB | +4.5 dB | +6.0 dB |
+| `eq.highFreq` | 10.0 kHz | 10.0 kHz | 10.0 kHz |
+| `eq.lpf` | 20.0 kHz | 20.0 kHz | 20.0 kHz |
+| `deess.on` | On | On | On |
+| `deess.freq` | 7.0 kHz | 7.0 kHz | 7.0 kHz |
+| `deess.amount` ◆ | 25% | 25% | 32% |
+| `deess.width` | 1.0 oct | 1.0 oct | 1.0 oct |
+| `comp.on` | On | On | On |
+| `comp.threshold` ◆ | -22 dB | -25 dB | -28 dB |
+| `comp.ratio` ◆ | 3.0:1 | 4.0:1 | 5.0:1 |
+| `comp.attack` | 8 ms | 8 ms | 8 ms |
+| `comp.release` | 120 ms | 120 ms | 120 ms |
+| `comp.makeup` | 3.0 dB | 3.0 dB | 3.0 dB |
+| `comp.knee` | 6 dB | 6 dB | 6 dB |
+| `comp.mix` | 100% | 100% | 100% |
+| `sat.on` | On | On | On |
+| `sat.drive` ◆ | 8% | 12% | 18% |
+| `sat.mix` | 35% | 35% | 35% |
+| `sat.tone` | +0.0 dB | +0.0 dB | +0.0 dB |
+| `sat.character` | tape | tape | tape |
+| `double.on` | On | On | On |
+| `double.mix` ◆ | 18% | 30% | 40% |
+| `double.detune` | 8 ct | 8 ct | 8 ct |
+| `double.delay` | 20 ms | 20 ms | 20 ms |
+| `double.width` | 100% | 100% | 100% |
+| `chorus.on` | Off | Off | Off |
+| `chorus.mix` | 0% | 0% | 0% |
+| `chorus.rate` | 0.8 Hz | 0.8 Hz | 0.8 Hz |
+| `chorus.depth` | 30% | 30% | 30% |
+| `delay.on` | Off | Off | Off |
+| `delay.mix` | 0% | 0% | 0% |
+| `delay.division` | 1/4 | 1/4 | 1/4 |
+| `delay.feedback` | 25% | 25% | 25% |
+| `delay.tone` | 5.0 kHz | 5.0 kHz | 5.0 kHz |
+| `reverb.on` | On | On | On |
+| `reverb.mix` | 5% | 5% | 5% |
+| `reverb.decay` | 1.4 s | 1.4 s | 1.4 s |
+| `reverb.predelay` | 25 ms | 25 ms | 25 ms |
+| `reverb.tone` | 9.0 kHz | 9.0 kHz | 9.0 kHz |
+| `global.output` ◆ | +2.5 dB | +5.0 dB | +7.5 dB |
+| `global.ceiling` | -1.0 dB | -1.0 dB | -1.0 dB |
+| `global.width` ◆ | 110% | 120% | 130% |
+
+◆ = differs between variants.
+</details>
+
+---
+
+<a id="westwood-rhythmic-dark"></a>
+## Westwood Rhythmic Dark
+
+- **ID:** `westwood-rhythmic-dark` · **Category:** Westwood · **Preset version:** 1
+- **Artist reference:** Westwood (Spotify artist 3ROUUVgC0l5pYp3wLQQ05v · Apple Music artist 1719387562)
+- **Sonic identity:** The darker, rhythm-first reading of "Legroom" and "The Man": forward and dry, looser tuning, less air.
+- **Intended use:** Rhythmic melodic verses that should sit forward without sparkle.
+- **Description:** Auto-Tune 14 ms, 60 % humanize, instant note changes; HPF 140 Hz, -2 dB below 250 Hz, +1 dB at 1.4 kHz, only +2.5 dB air; 3.5:1 compression with a fast release; tape; 30 % doubler; no reverb.
+- **Recommended input:** Rhythmic, close-mic melodic rap.
+- **Mix recommendations:** If the beat is bright, keep the air low; if your mic is dull, raise High by 1–2 dB.
+- **Limitations:** Derived from 30-second previews (which section of each song is unknown), separated from full mixes. Auto-Tune is not rendered as audio in the browser prototype. The plugin tunes to A = 440 Hz; Westwood's released vocals sit ~48 cents off that grid, so on a standard-tuned beat leave Key/Scale to your beat.
+- **Key / scale:** Your beat's key.
+
+**Reference characteristics**
+
+- _Measured_ — All 8 reference previews show pitch correction: 72–91 % of voiced 10 ms frames lie within ±15 cents of a semitone grid (genre baseline median 80 %; dry untuned test vocals 33–36 %, unchanged by the separation step).
+- _Measured_ — Versus the genre baseline (median of 8 vs 7 songs): -7 dB at 98 Hz and -10 dB at 124 Hz (tight low end), +2 to +3 dB at 200–260 Hz (body), +3 dB at 9.8 kHz and +6 dB at 12.5 kHz (air); centroid 1527 vs 1355 Hz.
+- _Measured_ — Wider vocal image than the baseline: side/mid -10.3 dB vs -15.7 dB (stacked doubles / stereo layers; the analysis cannot tell doubles from harmonies or stereo FX).
+- _Measured_ — Every song's pitch grid sits about 48 cents (≈ a quarter-tone) off A = 440 Hz; baseline songs measure 0–1 cents. Cause unknown (beat tuning or whole-mix pitch change).
+- _Documented_ — Listing sites tag "Glamour" as Pop Rap / Contemporary R&B / Electronic / Rage (Rate Your Music); Apple Music files Westwood under Pop.
+- _Inference_ — Parameter values translate the measurements into this plugin's modules (EQ bands locked at 250 Hz / 1.4 kHz / 10 kHz, Auto-Tune fitted with the plugin's own correction model).
+- _Measured_ — Legroom and The Man are the darkest references: centroid 1030 / 1111 Hz (others 1480–1779 Hz), high band -14.0 / -14.3 dB re total (others -9.2 to -11.0).
+- _Measured_ — Loosest tuning of the set: 72 % / 73 % of frames within ±15 cents, median 8.2 cents off-grid; fitted retune 12–15 ms with high humanize.
+- _Measured_ — Vocal sits forward: vocal stem -2.1 LU (Legroom) and -0.1 LU (The Man) relative to the separated instrumental (set median -3.0 LU).
+- _Measured_ — Legroom has the most pitch movement between notes (4.1 jumps per voiced second; set median 2.5) — consistent with busy, rhythmic melodic phrasing.
+- _Measured_ — Match engine proposed 0 % (Legroom) and 1.8 % (The Man) reverb relative to the baseline; a constrained search on a test vocal also chose no reverb.
+
+**Processing chain (Medium)**
+
+1. Auto-Tune (retune 14 ms, humanize 60 %, amount 100 %)
+2. EQ (HPF 140 Hz, low -2 dB @ 250 Hz, mid 1 dB @ 1400 Hz, high 2.5 dB @ 10000 Hz)
+3. De-esser (6500 Hz, 25 %)
+4. Compressor (-24 dB, 3.5:1, 8/110 ms, +3 dB)
+5. Saturation (tape, drive 14 %, mix 35 %)
+6. Doubler (30 %, ±8 ct)
+7. Output 4 dB
+
+<details><summary>All parameter values (Natural / Medium / Aggressive)</summary>
+
+| Parameter | Natural | Medium | Aggressive |
+|---|---|---|---|
+| `autotune.on` | On | On | On |
+| `autotune.amount` | 100% | 100% | 100% |
+| `autotune.retune` ◆ | 24 ms | 14 ms | 6 ms |
+| `autotune.humanize` ◆ | 70% | 60% | 35% |
+| `autotune.vibrato` | 0% | 0% | 0% |
+| `autotune.vibratoRate` | 5.5 Hz | 5.5 Hz | 5.5 Hz |
+| `autotune.formantPreserve` | On | On | On |
+| `autotune.transition` | 0 ms | 0 ms | 0 ms |
+| `shifter.on` | Off | Off | Off |
+| `shifter.pitch` | +0.0 st | +0.0 st | +0.0 st |
+| `shifter.formant` | +0.0 st | +0.0 st | +0.0 st |
+| `shifter.bitMode` | Off | Off | Off |
+| `shifter.bitDepth` | 16 bit | 16 bit | 16 bit |
+| `shifter.srReduce` | 1x | 1x | 1x |
+| `shifter.character` | warm | warm | warm |
+| `shifter.bitMix` | 100% | 100% | 100% |
+| `shifter.glide` | 0 ms | 0 ms | 0 ms |
+| `shifter.wobble` | Off | Off | Off |
+| `shifter.wobbleRate` | 4.0 Hz | 4.0 Hz | 4.0 Hz |
+| `shifter.wobbleDepth` | 0 ct | 0 ct | 0 ct |
+| `eq.on` | On | On | On |
+| `eq.hpf` | 140 Hz | 140 Hz | 140 Hz |
+| `eq.lowGain` | -2.0 dB | -2.0 dB | -2.0 dB |
+| `eq.lowFreq` | 250 Hz | 250 Hz | 250 Hz |
+| `eq.midGain` | +1.0 dB | +1.0 dB | +1.0 dB |
+| `eq.midFreq` | 1.4 kHz | 1.4 kHz | 1.4 kHz |
+| `eq.midQ` | Q 1.00 | Q 1.00 | Q 1.00 |
+| `eq.highGain` | +2.5 dB | +2.5 dB | +2.5 dB |
+| `eq.highFreq` | 10.0 kHz | 10.0 kHz | 10.0 kHz |
+| `eq.lpf` | 20.0 kHz | 20.0 kHz | 20.0 kHz |
+| `deess.on` | On | On | On |
+| `deess.freq` | 6.5 kHz | 6.5 kHz | 6.5 kHz |
+| `deess.amount` | 25% | 25% | 25% |
+| `deess.width` | 1.0 oct | 1.0 oct | 1.0 oct |
+| `comp.on` | On | On | On |
+| `comp.threshold` ◆ | -21 dB | -24 dB | -28 dB |
+| `comp.ratio` ◆ | 2.5:1 | 3.5:1 | 5.0:1 |
+| `comp.attack` | 8 ms | 8 ms | 8 ms |
+| `comp.release` ◆ | 110 ms | 110 ms | 80 ms |
+| `comp.makeup` | 3.0 dB | 3.0 dB | 3.0 dB |
+| `comp.knee` | 6 dB | 6 dB | 6 dB |
+| `comp.mix` | 100% | 100% | 100% |
+| `sat.on` | On | On | On |
+| `sat.drive` ◆ | 8% | 14% | 22% |
+| `sat.mix` | 35% | 35% | 35% |
+| `sat.tone` | +0.0 dB | +0.0 dB | +0.0 dB |
+| `sat.character` | tape | tape | tape |
+| `double.on` | On | On | On |
+| `double.mix` ◆ | 18% | 30% | 38% |
+| `double.detune` | 8 ct | 8 ct | 8 ct |
+| `double.delay` | 20 ms | 20 ms | 20 ms |
+| `double.width` | 100% | 100% | 100% |
+| `chorus.on` | Off | Off | Off |
+| `chorus.mix` | 0% | 0% | 0% |
+| `chorus.rate` | 0.8 Hz | 0.8 Hz | 0.8 Hz |
+| `chorus.depth` | 30% | 30% | 30% |
+| `delay.on` | Off | Off | Off |
+| `delay.mix` | 0% | 0% | 0% |
+| `delay.division` | 1/4 | 1/4 | 1/4 |
+| `delay.feedback` | 25% | 25% | 25% |
+| `delay.tone` | 5.0 kHz | 5.0 kHz | 5.0 kHz |
+| `reverb.on` | Off | Off | Off |
+| `reverb.mix` | 0% | 0% | 0% |
+| `reverb.decay` | 1.2 s | 1.2 s | 1.2 s |
+| `reverb.predelay` | 20 ms | 20 ms | 20 ms |
+| `reverb.tone` | 8.0 kHz | 8.0 kHz | 8.0 kHz |
+| `global.output` ◆ | +1.5 dB | +4.0 dB | +7.5 dB |
+| `global.ceiling` | -1.0 dB | -1.0 dB | -1.0 dB |
+| `global.width` ◆ | 110% | 120% | 120% |
+
+◆ = differs between variants.
+</details>
+
+---
+
+<a id="westwood-polished-melody"></a>
+## Westwood Polished Melody
+
+- **ID:** `westwood-polished-melody` · **Category:** Westwood · **Preset version:** 1
+- **Artist reference:** Westwood (Spotify artist 3ROUUVgC0l5pYp3wLQQ05v · Apple Music artist 1719387562)
+- **Sonic identity:** The tight, glossy melodic reading of "Ur All Mine" and "Separation": the hardest tuning of the set, bright and wide.
+- **Intended use:** Sung hooks and melodic verses that should sound polished and fully in tune.
+- **Description:** Auto-Tune 5 ms, 40 % humanize, 10 ms transitions; HPF 140 Hz, flat body, -0.5 dB at 1.4 kHz, +5 dB air; 4:1 compression; light tape; 35 % doubler with 125 % width; very little reverb.
+- **Recommended input:** Sung, sustained melodic vocal with a clean top end; set Key/Scale to the beat before tuning.
+- **Mix recommendations:** Natural keeps a little drift; Aggressive is a near-instant, hard-tuned reading.
+- **Limitations:** Derived from 30-second previews (which section of each song is unknown), separated from full mixes. Auto-Tune is not rendered as audio in the browser prototype. The plugin tunes to A = 440 Hz; Westwood's released vocals sit ~48 cents off that grid, so on a standard-tuned beat leave Key/Scale to your beat.
+- **Key / scale:** Your beat's key.
+
+**Reference characteristics**
+
+- _Measured_ — All 8 reference previews show pitch correction: 72–91 % of voiced 10 ms frames lie within ±15 cents of a semitone grid (genre baseline median 80 %; dry untuned test vocals 33–36 %, unchanged by the separation step).
+- _Measured_ — Versus the genre baseline (median of 8 vs 7 songs): -7 dB at 98 Hz and -10 dB at 124 Hz (tight low end), +2 to +3 dB at 200–260 Hz (body), +3 dB at 9.8 kHz and +6 dB at 12.5 kHz (air); centroid 1527 vs 1355 Hz.
+- _Measured_ — Wider vocal image than the baseline: side/mid -10.3 dB vs -15.7 dB (stacked doubles / stereo layers; the analysis cannot tell doubles from harmonies or stereo FX).
+- _Measured_ — Every song's pitch grid sits about 48 cents (≈ a quarter-tone) off A = 440 Hz; baseline songs measure 0–1 cents. Cause unknown (beat tuning or whole-mix pitch change).
+- _Documented_ — Listing sites tag "Glamour" as Pop Rap / Contemporary R&B / Electronic / Rage (Rate Your Music); Apple Music files Westwood under Pop.
+- _Inference_ — Parameter values translate the measurements into this plugin's modules (EQ bands locked at 250 Hz / 1.4 kHz / 10 kHz, Auto-Tune fitted with the plugin's own correction model).
+- _Measured_ — Tightest tuning of the set: 91 % (Ur All Mine) and 87 % (Separation) of frames within ±15 cents, median 3.3 / 3.9 cents off-grid, in-note steadiness 5.3 / 6.6 cents.
+- _Measured_ — Auto-Tune fit: Ur All Mine retune 4 ms / humanize 70 % / transition 10 ms; Separation 6 ms / 20 % / 10 ms (simulated stats match within 0.03 and 0.5 cents).
+- _Measured_ — Brighter than the dark pair: centroid 1553 / 1480 Hz; match vs baseline proposed +8.5 / +7.8 dB at 10 kHz (median over 7 baseline vocals).
+- _Documented_ — "Separation" features onlywoke; which voice(s) the 30-second preview contains is not known.
+
+**Processing chain (Medium)**
+
+1. Auto-Tune (retune 5 ms, humanize 40 %, amount 100 %)
+2. EQ (HPF 140 Hz, low 0 dB @ 250 Hz, mid -0.5 dB @ 1400 Hz, high 5 dB @ 10000 Hz)
+3. De-esser (7000 Hz, 30 %)
+4. Compressor (-24 dB, 4:1, 8/120 ms, +3 dB)
+5. Saturation (tape, drive 10 %, mix 30 %)
+6. Doubler (35 %, ±7 ct)
+7. Reverb (1.4 s, 4 %, pre 25 ms)
+8. Output 4.5 dB
+
+<details><summary>All parameter values (Natural / Medium / Aggressive)</summary>
+
+| Parameter | Natural | Medium | Aggressive |
+|---|---|---|---|
+| `autotune.on` | On | On | On |
+| `autotune.amount` | 100% | 100% | 100% |
+| `autotune.retune` ◆ | 14 ms | 5 ms | 2 ms |
+| `autotune.humanize` ◆ | 55% | 40% | 15% |
+| `autotune.vibrato` | 0% | 0% | 0% |
+| `autotune.vibratoRate` | 5.5 Hz | 5.5 Hz | 5.5 Hz |
+| `autotune.formantPreserve` | On | On | On |
+| `autotune.transition` ◆ | 10 ms | 10 ms | 5 ms |
+| `shifter.on` | Off | Off | Off |
+| `shifter.pitch` | +0.0 st | +0.0 st | +0.0 st |
+| `shifter.formant` | +0.0 st | +0.0 st | +0.0 st |
+| `shifter.bitMode` | Off | Off | Off |
+| `shifter.bitDepth` | 16 bit | 16 bit | 16 bit |
+| `shifter.srReduce` | 1x | 1x | 1x |
+| `shifter.character` | warm | warm | warm |
+| `shifter.bitMix` | 100% | 100% | 100% |
+| `shifter.glide` | 0 ms | 0 ms | 0 ms |
+| `shifter.wobble` | Off | Off | Off |
+| `shifter.wobbleRate` | 4.0 Hz | 4.0 Hz | 4.0 Hz |
+| `shifter.wobbleDepth` | 0 ct | 0 ct | 0 ct |
+| `eq.on` | On | On | On |
+| `eq.hpf` | 140 Hz | 140 Hz | 140 Hz |
+| `eq.lowGain` | +0.0 dB | +0.0 dB | +0.0 dB |
+| `eq.lowFreq` | 250 Hz | 250 Hz | 250 Hz |
+| `eq.midGain` | -0.5 dB | -0.5 dB | -0.5 dB |
+| `eq.midFreq` | 1.4 kHz | 1.4 kHz | 1.4 kHz |
+| `eq.midQ` | Q 1.00 | Q 1.00 | Q 1.00 |
+| `eq.highGain` ◆ | +3.5 dB | +5.0 dB | +6.0 dB |
+| `eq.highFreq` | 10.0 kHz | 10.0 kHz | 10.0 kHz |
+| `eq.lpf` | 20.0 kHz | 20.0 kHz | 20.0 kHz |
+| `deess.on` | On | On | On |
+| `deess.freq` | 7.0 kHz | 7.0 kHz | 7.0 kHz |
+| `deess.amount` ◆ | 30% | 30% | 38% |
+| `deess.width` | 1.0 oct | 1.0 oct | 1.0 oct |
+| `comp.on` | On | On | On |
+| `comp.threshold` ◆ | -21 dB | -24 dB | -28 dB |
+| `comp.ratio` ◆ | 3.0:1 | 4.0:1 | 5.0:1 |
+| `comp.attack` | 8 ms | 8 ms | 8 ms |
+| `comp.release` | 120 ms | 120 ms | 120 ms |
+| `comp.makeup` | 3.0 dB | 3.0 dB | 3.0 dB |
+| `comp.knee` | 6 dB | 6 dB | 6 dB |
+| `comp.mix` | 100% | 100% | 100% |
+| `sat.on` | On | On | On |
+| `sat.drive` | 10% | 10% | 10% |
+| `sat.mix` | 30% | 30% | 30% |
+| `sat.tone` | +0.0 dB | +0.0 dB | +0.0 dB |
+| `sat.character` | tape | tape | tape |
+| `double.on` | On | On | On |
+| `double.mix` ◆ | 22% | 35% | 45% |
+| `double.detune` | 7 ct | 7 ct | 7 ct |
+| `double.delay` | 18 ms | 18 ms | 18 ms |
+| `double.width` | 100% | 100% | 100% |
+| `chorus.on` | Off | Off | Off |
+| `chorus.mix` | 0% | 0% | 0% |
+| `chorus.rate` | 0.8 Hz | 0.8 Hz | 0.8 Hz |
+| `chorus.depth` | 30% | 30% | 30% |
+| `delay.on` | Off | Off | Off |
+| `delay.mix` | 0% | 0% | 0% |
+| `delay.division` | 1/4 | 1/4 | 1/4 |
+| `delay.feedback` | 25% | 25% | 25% |
+| `delay.tone` | 5.0 kHz | 5.0 kHz | 5.0 kHz |
+| `reverb.on` | On | On | On |
+| `reverb.mix` | 4% | 4% | 4% |
+| `reverb.decay` | 1.4 s | 1.4 s | 1.4 s |
+| `reverb.predelay` | 25 ms | 25 ms | 25 ms |
+| `reverb.tone` | 9.5 kHz | 9.5 kHz | 9.5 kHz |
+| `global.output` ◆ | +2.0 dB | +4.5 dB | +7.5 dB |
+| `global.ceiling` | -1.0 dB | -1.0 dB | -1.0 dB |
+| `global.width` ◆ | 112% | 125% | 130% |
+
+◆ = differs between variants.
+</details>
+
+---
+
+<a id="westwood-wide-ambient"></a>
+## Westwood Wide Ambient
+
+- **ID:** `westwood-wide-ambient` · **Category:** Westwood · **Preset version:** 1
+- **Artist reference:** Westwood (Spotify artist 3ROUUVgC0l5pYp3wLQQ05v · Apple Music artist 1719387562)
+- **Sonic identity:** The spacious reading of "Right Now" and "Something 2 Prove": widest image, longest ambience, scooped mids, most air.
+- **Intended use:** Big melodic hooks and atmospheric verses.
+- **Description:** Auto-Tune 11 ms, 15 % humanize; HPF 140 Hz, -2 dB below 250 Hz, -3 dB at 1.4 kHz, +5 dB air; 4.5:1 compression; more tape drive; 40 % doubler with 130 % width; 2.7 s reverb at 14 %.
+- **Recommended input:** Melodic hook or verse with space around it in the beat.
+- **Mix recommendations:** Set the tempo if you add delay. Lower Reverb Mix on dense beats.
+- **Limitations:** Derived from 30-second previews (which section of each song is unknown), separated from full mixes. Auto-Tune is not rendered as audio in the browser prototype. The plugin tunes to A = 440 Hz; Westwood's released vocals sit ~48 cents off that grid, so on a standard-tuned beat leave Key/Scale to your beat.
+- **Key / scale:** Your beat's key.
+
+**Reference characteristics**
+
+- _Measured_ — All 8 reference previews show pitch correction: 72–91 % of voiced 10 ms frames lie within ±15 cents of a semitone grid (genre baseline median 80 %; dry untuned test vocals 33–36 %, unchanged by the separation step).
+- _Measured_ — Versus the genre baseline (median of 8 vs 7 songs): -7 dB at 98 Hz and -10 dB at 124 Hz (tight low end), +2 to +3 dB at 200–260 Hz (body), +3 dB at 9.8 kHz and +6 dB at 12.5 kHz (air); centroid 1527 vs 1355 Hz.
+- _Measured_ — Wider vocal image than the baseline: side/mid -10.3 dB vs -15.7 dB (stacked doubles / stereo layers; the analysis cannot tell doubles from harmonies or stereo FX).
+- _Measured_ — Every song's pitch grid sits about 48 cents (≈ a quarter-tone) off A = 440 Hz; baseline songs measure 0–1 cents. Cause unknown (beat tuning or whole-mix pitch change).
+- _Documented_ — Listing sites tag "Glamour" as Pop Rap / Contemporary R&B / Electronic / Rage (Rate Your Music); Apple Music files Westwood under Pop.
+- _Inference_ — Parameter values translate the measurements into this plugin's modules (EQ bands locked at 250 Hz / 1.4 kHz / 10 kHz, Auto-Tune fitted with the plugin's own correction model).
+- _Measured_ — Right Now has the widest vocal image of the set (side/mid -5.4 dB, L/R correlation 0.56; set median -10.3 dB) and the brightest tone (centroid 1779 Hz).
+- _Measured_ — Longest ambience: decay estimates 2.5 s (Right Now) and 2.0 s (Something 2 Prove), set median 1.7 s; match vs baseline proposed reverb 18 % / 3.0 s and 7 % / 2.4 s — the only two songs with clear extra reverb.
+- _Measured_ — Match vs baseline proposed -3.9 dB (Right Now) and -1.8 dB (Something 2 Prove) at 1.4 kHz, and the strongest compression (3.8 / 3.4:1).
+- _Measured_ — Right Now has the highest noise/grit proxy of the set (spectral flatness 0.14 vs set median 0.05) — breath, distortion or reverb noise; the analysis cannot separate these.
+- _Measured_ — Auto-Tune fit: Right Now retune 12 ms / humanize 30 %; Something 2 Prove 10 ms / 0 %.
+- _Inference_ — The doubler cannot reach the full width measured on Right Now (it tops out around -10 dB side/mid on the test vocal).
+
+**Processing chain (Medium)**
+
+1. Auto-Tune (retune 11 ms, humanize 15 %, amount 100 %)
+2. EQ (HPF 140 Hz, low -2 dB @ 250 Hz, mid -3 dB @ 1400 Hz, high 5 dB @ 10000 Hz)
+3. De-esser (7000 Hz, 30 %)
+4. Compressor (-25 dB, 4.5:1, 6/120 ms, +3.5 dB)
+5. Saturation (tape, drive 18 %, mix 40 %)
+6. Doubler (40 %, ±9 ct)
+7. Reverb (2.7 s, 14 %, pre 30 ms)
+8. Output 5.5 dB
+
+<details><summary>All parameter values (Natural / Medium / Aggressive)</summary>
+
+| Parameter | Natural | Medium | Aggressive |
+|---|---|---|---|
+| `autotune.on` | On | On | On |
+| `autotune.amount` | 100% | 100% | 100% |
+| `autotune.retune` ◆ | 20 ms | 11 ms | 4 ms |
+| `autotune.humanize` ◆ | 35% | 15% | 5% |
+| `autotune.vibrato` | 0% | 0% | 0% |
+| `autotune.vibratoRate` | 5.5 Hz | 5.5 Hz | 5.5 Hz |
+| `autotune.formantPreserve` | On | On | On |
+| `autotune.transition` | 5 ms | 5 ms | 5 ms |
+| `shifter.on` | Off | Off | Off |
+| `shifter.pitch` | +0.0 st | +0.0 st | +0.0 st |
+| `shifter.formant` | +0.0 st | +0.0 st | +0.0 st |
+| `shifter.bitMode` | Off | Off | Off |
+| `shifter.bitDepth` | 16 bit | 16 bit | 16 bit |
+| `shifter.srReduce` | 1x | 1x | 1x |
+| `shifter.character` | warm | warm | warm |
+| `shifter.bitMix` | 100% | 100% | 100% |
+| `shifter.glide` | 0 ms | 0 ms | 0 ms |
+| `shifter.wobble` | Off | Off | Off |
+| `shifter.wobbleRate` | 4.0 Hz | 4.0 Hz | 4.0 Hz |
+| `shifter.wobbleDepth` | 0 ct | 0 ct | 0 ct |
+| `eq.on` | On | On | On |
+| `eq.hpf` | 140 Hz | 140 Hz | 140 Hz |
+| `eq.lowGain` | -2.0 dB | -2.0 dB | -2.0 dB |
+| `eq.lowFreq` | 250 Hz | 250 Hz | 250 Hz |
+| `eq.midGain` ◆ | -1.5 dB | -3.0 dB | -3.0 dB |
+| `eq.midFreq` | 1.4 kHz | 1.4 kHz | 1.4 kHz |
+| `eq.midQ` | Q 1.00 | Q 1.00 | Q 1.00 |
+| `eq.highGain` ◆ | +5.0 dB | +5.0 dB | +6.0 dB |
+| `eq.highFreq` | 10.0 kHz | 10.0 kHz | 10.0 kHz |
+| `eq.lpf` | 20.0 kHz | 20.0 kHz | 20.0 kHz |
+| `deess.on` | On | On | On |
+| `deess.freq` | 7.0 kHz | 7.0 kHz | 7.0 kHz |
+| `deess.amount` ◆ | 30% | 30% | 38% |
+| `deess.width` | 1.0 oct | 1.0 oct | 1.0 oct |
+| `comp.on` | On | On | On |
+| `comp.threshold` ◆ | -22 dB | -25 dB | -28 dB |
+| `comp.ratio` ◆ | 3.5:1 | 4.5:1 | 5.5:1 |
+| `comp.attack` | 6 ms | 6 ms | 6 ms |
+| `comp.release` | 120 ms | 120 ms | 120 ms |
+| `comp.makeup` | 3.5 dB | 3.5 dB | 3.5 dB |
+| `comp.knee` | 6 dB | 6 dB | 6 dB |
+| `comp.mix` | 100% | 100% | 100% |
+| `sat.on` | On | On | On |
+| `sat.drive` ◆ | 12% | 18% | 25% |
+| `sat.mix` | 40% | 40% | 40% |
+| `sat.tone` | +0.0 dB | +0.0 dB | +0.0 dB |
+| `sat.character` | tape | tape | tape |
+| `double.on` | On | On | On |
+| `double.mix` ◆ | 28% | 40% | 50% |
+| `double.detune` | 9 ct | 9 ct | 9 ct |
+| `double.delay` | 22 ms | 22 ms | 22 ms |
+| `double.width` | 100% | 100% | 100% |
+| `chorus.on` | Off | Off | Off |
+| `chorus.mix` | 0% | 0% | 0% |
+| `chorus.rate` | 0.8 Hz | 0.8 Hz | 0.8 Hz |
+| `chorus.depth` | 30% | 30% | 30% |
+| `delay.on` | Off | Off | Off |
+| `delay.mix` | 0% | 0% | 0% |
+| `delay.division` | 1/4 | 1/4 | 1/4 |
+| `delay.feedback` | 25% | 25% | 25% |
+| `delay.tone` | 5.0 kHz | 5.0 kHz | 5.0 kHz |
+| `reverb.on` | On | On | On |
+| `reverb.mix` ◆ | 10% | 14% | 18% |
+| `reverb.decay` ◆ | 2.2 s | 2.7 s | 3.0 s |
+| `reverb.predelay` | 30 ms | 30 ms | 30 ms |
+| `reverb.tone` | 9.0 kHz | 9.0 kHz | 9.0 kHz |
+| `global.output` ◆ | +3.0 dB | +5.5 dB | +7.5 dB |
+| `global.ceiling` | -1.0 dB | -1.0 dB | -1.0 dB |
+| `global.width` ◆ | 118% | 130% | 130% |
+
+◆ = differs between variants.
+</details>
+
+---
+
+<a id="westwood-emotional"></a>
+## Westwood Emotional
+
+- **ID:** `westwood-emotional` · **Category:** Westwood · **Preset version:** 1
+- **Artist reference:** Westwood (Spotify artist 3ROUUVgC0l5pYp3wLQQ05v · Apple Music artist 1719387562)
+- **Sonic identity:** The dynamic reading of "Crying Alive": light compression that keeps the performance's swings, warm body, natural-sounding tuning.
+- **Intended use:** Emotional melodic vocals with quiet and loud passages.
+- **Description:** Auto-Tune 12 ms, 70 % humanize; HPF 130 Hz, +2.5 dB body at 250 Hz, -1.5 dB at 1.4 kHz, +5 dB air; firmer de-essing; gentle 2:1 compression; tape; 35 % doubler; short reverb.
+- **Recommended input:** Expressive sung vocal with real dynamics; do not pre-compress it.
+- **Mix recommendations:** Ride the fader for loud sections, or use Aggressive for more control.
+- **Limitations:** Derived from 30-second previews (which section of each song is unknown), separated from full mixes. Auto-Tune is not rendered as audio in the browser prototype. The plugin tunes to A = 440 Hz; Westwood's released vocals sit ~48 cents off that grid, so on a standard-tuned beat leave Key/Scale to your beat.
+- **Key / scale:** Your beat's key.
+
+**Reference characteristics**
+
+- _Measured_ — All 8 reference previews show pitch correction: 72–91 % of voiced 10 ms frames lie within ±15 cents of a semitone grid (genre baseline median 80 %; dry untuned test vocals 33–36 %, unchanged by the separation step).
+- _Measured_ — Versus the genre baseline (median of 8 vs 7 songs): -7 dB at 98 Hz and -10 dB at 124 Hz (tight low end), +2 to +3 dB at 200–260 Hz (body), +3 dB at 9.8 kHz and +6 dB at 12.5 kHz (air); centroid 1527 vs 1355 Hz.
+- _Measured_ — Wider vocal image than the baseline: side/mid -10.3 dB vs -15.7 dB (stacked doubles / stereo layers; the analysis cannot tell doubles from harmonies or stereo FX).
+- _Measured_ — Every song's pitch grid sits about 48 cents (≈ a quarter-tone) off A = 440 Hz; baseline songs measure 0–1 cents. Cause unknown (beat tuning or whole-mix pitch change).
+- _Documented_ — Listing sites tag "Glamour" as Pop Rap / Contemporary R&B / Electronic / Rage (Rate Your Music); Apple Music files Westwood under Pop.
+- _Inference_ — Parameter values translate the measurements into this plugin's modules (EQ bands locked at 250 Hz / 1.4 kHz / 10 kHz, Auto-Tune fitted with the plugin's own correction model).
+- _Measured_ — Crying Alive has by far the widest level spread of the set: 28.1 dB (others 10.8–13.4 dB) and the widest pitch range (5th–95th percentile 100–498 Hz).
+- _Measured_ — Match vs baseline chose the lightest compression of the set on all 7 baseline vocals (1.5:1, threshold -14 dB) and +3.3 dB below 250 Hz.
+- _Measured_ — Only song where Match proposed real de-essing (10.7 % median) and a -1.6 dB dip at 1.4 kHz.
+- _Measured_ — Auto-Tune fit: retune 12 ms, humanize 70 % (74 % of frames within ±15 cents, in-note steadiness 5.8 cents).
+- _Measured_ — Vocal sits further back than most of the set: -4.65 LU relative to the separated instrumental.
+
+**Processing chain (Medium)**
+
+1. Auto-Tune (retune 12 ms, humanize 70 %, amount 100 %)
+2. EQ (HPF 130 Hz, low 2.5 dB @ 250 Hz, mid -1.5 dB @ 1400 Hz, high 5 dB @ 10000 Hz)
+3. De-esser (6500 Hz, 40 %)
+4. Compressor (-18 dB, 2:1, 15/160 ms, +2 dB)
+5. Saturation (tape, drive 12 %, mix 35 %)
+6. Doubler (35 %, ±8 ct)
+7. Reverb (1.6 s, 6 %, pre 25 ms)
+8. Output 0.5 dB
+
+<details><summary>All parameter values (Natural / Medium / Aggressive)</summary>
+
+| Parameter | Natural | Medium | Aggressive |
+|---|---|---|---|
+| `autotune.on` | On | On | On |
+| `autotune.amount` | 100% | 100% | 100% |
+| `autotune.retune` ◆ | 24 ms | 12 ms | 5 ms |
+| `autotune.humanize` ◆ | 80% | 70% | 45% |
+| `autotune.vibrato` | 0% | 0% | 0% |
+| `autotune.vibratoRate` | 5.5 Hz | 5.5 Hz | 5.5 Hz |
+| `autotune.formantPreserve` | On | On | On |
+| `autotune.transition` | 0 ms | 0 ms | 0 ms |
+| `shifter.on` | Off | Off | Off |
+| `shifter.pitch` | +0.0 st | +0.0 st | +0.0 st |
+| `shifter.formant` | +0.0 st | +0.0 st | +0.0 st |
+| `shifter.bitMode` | Off | Off | Off |
+| `shifter.bitDepth` | 16 bit | 16 bit | 16 bit |
+| `shifter.srReduce` | 1x | 1x | 1x |
+| `shifter.character` | warm | warm | warm |
+| `shifter.bitMix` | 100% | 100% | 100% |
+| `shifter.glide` | 0 ms | 0 ms | 0 ms |
+| `shifter.wobble` | Off | Off | Off |
+| `shifter.wobbleRate` | 4.0 Hz | 4.0 Hz | 4.0 Hz |
+| `shifter.wobbleDepth` | 0 ct | 0 ct | 0 ct |
+| `eq.on` | On | On | On |
+| `eq.hpf` | 130 Hz | 130 Hz | 130 Hz |
+| `eq.lowGain` | +2.5 dB | +2.5 dB | +2.5 dB |
+| `eq.lowFreq` | 250 Hz | 250 Hz | 250 Hz |
+| `eq.midGain` | -1.5 dB | -1.5 dB | -1.5 dB |
+| `eq.midFreq` | 1.4 kHz | 1.4 kHz | 1.4 kHz |
+| `eq.midQ` | Q 1.00 | Q 1.00 | Q 1.00 |
+| `eq.highGain` | +5.0 dB | +5.0 dB | +5.0 dB |
+| `eq.highFreq` | 10.0 kHz | 10.0 kHz | 10.0 kHz |
+| `eq.lpf` | 20.0 kHz | 20.0 kHz | 20.0 kHz |
+| `deess.on` | On | On | On |
+| `deess.freq` | 6.5 kHz | 6.5 kHz | 6.5 kHz |
+| `deess.amount` | 40% | 40% | 40% |
+| `deess.width` | 1.0 oct | 1.0 oct | 1.0 oct |
+| `comp.on` | On | On | On |
+| `comp.threshold` ◆ | -16 dB | -18 dB | -22 dB |
+| `comp.ratio` ◆ | 1.5:1 | 2.0:1 | 3.0:1 |
+| `comp.attack` | 15 ms | 15 ms | 15 ms |
+| `comp.release` | 160 ms | 160 ms | 160 ms |
+| `comp.makeup` | 2.0 dB | 2.0 dB | 2.0 dB |
+| `comp.knee` | 6 dB | 6 dB | 6 dB |
+| `comp.mix` | 100% | 100% | 100% |
+| `sat.on` | On | On | On |
+| `sat.drive` ◆ | 12% | 12% | 18% |
+| `sat.mix` | 35% | 35% | 35% |
+| `sat.tone` | +0.0 dB | +0.0 dB | +0.0 dB |
+| `sat.character` | tape | tape | tape |
+| `double.on` | On | On | On |
+| `double.mix` ◆ | 22% | 35% | 45% |
+| `double.detune` | 8 ct | 8 ct | 8 ct |
+| `double.delay` | 20 ms | 20 ms | 20 ms |
+| `double.width` | 100% | 100% | 100% |
+| `chorus.on` | Off | Off | Off |
+| `chorus.mix` | 0% | 0% | 0% |
+| `chorus.rate` | 0.8 Hz | 0.8 Hz | 0.8 Hz |
+| `chorus.depth` | 30% | 30% | 30% |
+| `delay.on` | Off | Off | Off |
+| `delay.mix` | 0% | 0% | 0% |
+| `delay.division` | 1/4 | 1/4 | 1/4 |
+| `delay.feedback` | 25% | 25% | 25% |
+| `delay.tone` | 5.0 kHz | 5.0 kHz | 5.0 kHz |
+| `reverb.on` | On | On | On |
+| `reverb.mix` ◆ | 6% | 6% | 10% |
+| `reverb.decay` | 1.6 s | 1.6 s | 1.6 s |
+| `reverb.predelay` | 25 ms | 25 ms | 25 ms |
+| `reverb.tone` | 8.5 kHz | 8.5 kHz | 8.5 kHz |
+| `global.output` ◆ | -0.5 dB | +0.5 dB | +3.5 dB |
+| `global.ceiling` | -1.0 dB | -1.0 dB | -1.0 dB |
+| `global.width` ◆ | 112% | 125% | 125% |
+
+◆ = differs between variants.
+</details>
+
+---
+
+<a id="westwood-punch"></a>
+## Westwood Punch
+
+- **ID:** `westwood-punch` · **Category:** Westwood · **Preset version:** 1
+- **Artist reference:** Westwood (Spotify artist 3ROUUVgC0l5pYp3wLQQ05v · Apple Music artist 1719387562)
+- **Sonic identity:** The focused reading of "JUST TOUCHED DOWN": narrow and centred, lean low end, firm fast compression, dry.
+- **Intended use:** Energetic, up-front melodic rap that has to hit through a loud beat.
+- **Description:** Auto-Tune 12 ms, 60 % humanize; HPF 150 Hz, -4 dB below 250 Hz, +4 dB air; fast 3.5:1 compression; tape; only a 10 % narrow double at 100 % width; minimal reverb.
+- **Recommended input:** Loud, energetic delivery; keep the mic close.
+- **Mix recommendations:** Pair with the Core preset on ad-libs for contrast.
+- **Limitations:** Derived from 30-second previews (which section of each song is unknown), separated from full mixes. Auto-Tune is not rendered as audio in the browser prototype. The plugin tunes to A = 440 Hz; Westwood's released vocals sit ~48 cents off that grid, so on a standard-tuned beat leave Key/Scale to your beat.
+- **Key / scale:** Your beat's key.
+
+**Reference characteristics**
+
+- _Measured_ — All 8 reference previews show pitch correction: 72–91 % of voiced 10 ms frames lie within ±15 cents of a semitone grid (genre baseline median 80 %; dry untuned test vocals 33–36 %, unchanged by the separation step).
+- _Measured_ — Versus the genre baseline (median of 8 vs 7 songs): -7 dB at 98 Hz and -10 dB at 124 Hz (tight low end), +2 to +3 dB at 200–260 Hz (body), +3 dB at 9.8 kHz and +6 dB at 12.5 kHz (air); centroid 1527 vs 1355 Hz.
+- _Measured_ — Wider vocal image than the baseline: side/mid -10.3 dB vs -15.7 dB (stacked doubles / stereo layers; the analysis cannot tell doubles from harmonies or stereo FX).
+- _Measured_ — Every song's pitch grid sits about 48 cents (≈ a quarter-tone) off A = 440 Hz; baseline songs measure 0–1 cents. Cause unknown (beat tuning or whole-mix pitch change).
+- _Documented_ — Listing sites tag "Glamour" as Pop Rap / Contemporary R&B / Electronic / Rage (Rate Your Music); Apple Music files Westwood under Pop.
+- _Inference_ — Parameter values translate the measurements into this plugin's modules (EQ bands locked at 250 Hz / 1.4 kHz / 10 kHz, Auto-Tune fitted with the plugin's own correction model).
+- _Measured_ — JUST TOUCHED DOWN is the narrowest vocal of the set: side/mid -14.5 dB (set median -10.3), L/R correlation 0.93; width fit = 10 % doubler at normal width.
+- _Measured_ — Match vs baseline proposed the strongest low cut of the set (-9 dB shelf at 250 Hz on 4 of 7 baseline vocals) and 3.3:1 compression.
+- _Measured_ — Highest sibilance peaks of the set (95th percentile +6.8 dB) with a quiet vocal-to-beat balance (-5.6 LU).
+- _Measured_ — Most reliable key estimate of the set (B minor, 71 % confidence) — but with the ~48-cent grid offset the semitone name is ambiguous.
+- _Documented_ — Released as a single in July 2024 (Apple Music), earlier than the Glamour/Luxury songs.
+
+**Processing chain (Medium)**
+
+1. Auto-Tune (retune 12 ms, humanize 60 %, amount 100 %)
+2. EQ (HPF 150 Hz, low -4 dB @ 250 Hz, mid 0 dB @ 1400 Hz, high 4 dB @ 10000 Hz)
+3. De-esser (7000 Hz, 35 %)
+4. Compressor (-26 dB, 3.5:1, 5/100 ms, +3.5 dB)
+5. Saturation (tape, drive 14 %, mix 35 %)
+6. Doubler (10 %, ±6 ct)
+7. Reverb (1.2 s, 3 %, pre 20 ms)
+8. Output 5.5 dB
+
+<details><summary>All parameter values (Natural / Medium / Aggressive)</summary>
+
+| Parameter | Natural | Medium | Aggressive |
+|---|---|---|---|
+| `autotune.on` | On | On | On |
+| `autotune.amount` | 100% | 100% | 100% |
+| `autotune.retune` ◆ | 22 ms | 12 ms | 5 ms |
+| `autotune.humanize` ◆ | 70% | 60% | 35% |
+| `autotune.vibrato` | 0% | 0% | 0% |
+| `autotune.vibratoRate` | 5.5 Hz | 5.5 Hz | 5.5 Hz |
+| `autotune.formantPreserve` | On | On | On |
+| `autotune.transition` | 0 ms | 0 ms | 0 ms |
+| `shifter.on` | Off | Off | Off |
+| `shifter.pitch` | +0.0 st | +0.0 st | +0.0 st |
+| `shifter.formant` | +0.0 st | +0.0 st | +0.0 st |
+| `shifter.bitMode` | Off | Off | Off |
+| `shifter.bitDepth` | 16 bit | 16 bit | 16 bit |
+| `shifter.srReduce` | 1x | 1x | 1x |
+| `shifter.character` | warm | warm | warm |
+| `shifter.bitMix` | 100% | 100% | 100% |
+| `shifter.glide` | 0 ms | 0 ms | 0 ms |
+| `shifter.wobble` | Off | Off | Off |
+| `shifter.wobbleRate` | 4.0 Hz | 4.0 Hz | 4.0 Hz |
+| `shifter.wobbleDepth` | 0 ct | 0 ct | 0 ct |
+| `eq.on` | On | On | On |
+| `eq.hpf` | 150 Hz | 150 Hz | 150 Hz |
+| `eq.lowGain` ◆ | -4.0 dB | -4.0 dB | -5.0 dB |
+| `eq.lowFreq` | 250 Hz | 250 Hz | 250 Hz |
+| `eq.midGain` | +0.0 dB | +0.0 dB | +0.0 dB |
+| `eq.midFreq` | 1.4 kHz | 1.4 kHz | 1.4 kHz |
+| `eq.midQ` | Q 1.00 | Q 1.00 | Q 1.00 |
+| `eq.highGain` | +4.0 dB | +4.0 dB | +4.0 dB |
+| `eq.highFreq` | 10.0 kHz | 10.0 kHz | 10.0 kHz |
+| `eq.lpf` | 20.0 kHz | 20.0 kHz | 20.0 kHz |
+| `deess.on` | On | On | On |
+| `deess.freq` | 7.0 kHz | 7.0 kHz | 7.0 kHz |
+| `deess.amount` | 35% | 35% | 35% |
+| `deess.width` | 1.0 oct | 1.0 oct | 1.0 oct |
+| `comp.on` | On | On | On |
+| `comp.threshold` ◆ | -22 dB | -26 dB | -29 dB |
+| `comp.ratio` ◆ | 2.5:1 | 3.5:1 | 5.0:1 |
+| `comp.attack` ◆ | 10 ms | 5 ms | 3 ms |
+| `comp.release` | 100 ms | 100 ms | 100 ms |
+| `comp.makeup` | 3.5 dB | 3.5 dB | 3.5 dB |
+| `comp.knee` | 6 dB | 6 dB | 6 dB |
+| `comp.mix` | 100% | 100% | 100% |
+| `sat.on` | On | On | On |
+| `sat.drive` ◆ | 8% | 14% | 22% |
+| `sat.mix` | 35% | 35% | 35% |
+| `sat.tone` | +0.0 dB | +0.0 dB | +0.0 dB |
+| `sat.character` | tape | tape | tape |
+| `double.on` | On | On | On |
+| `double.mix` | 10% | 10% | 10% |
+| `double.detune` | 6 ct | 6 ct | 6 ct |
+| `double.delay` | 16 ms | 16 ms | 16 ms |
+| `double.width` | 60% | 60% | 60% |
+| `chorus.on` | Off | Off | Off |
+| `chorus.mix` | 0% | 0% | 0% |
+| `chorus.rate` | 0.8 Hz | 0.8 Hz | 0.8 Hz |
+| `chorus.depth` | 30% | 30% | 30% |
+| `delay.on` | Off | Off | Off |
+| `delay.mix` | 0% | 0% | 0% |
+| `delay.division` | 1/4 | 1/4 | 1/4 |
+| `delay.feedback` | 25% | 25% | 25% |
+| `delay.tone` | 5.0 kHz | 5.0 kHz | 5.0 kHz |
+| `reverb.on` | On | On | On |
+| `reverb.mix` | 3% | 3% | 3% |
+| `reverb.decay` | 1.2 s | 1.2 s | 1.2 s |
+| `reverb.predelay` | 20 ms | 20 ms | 20 ms |
+| `reverb.tone` | 8.0 kHz | 8.0 kHz | 8.0 kHz |
+| `global.output` ◆ | +1.5 dB | +5.5 dB | +8.5 dB |
 | `global.ceiling` | -1.0 dB | -1.0 dB | -1.0 dB |
 | `global.width` | 100% | 100% | 100% |
 

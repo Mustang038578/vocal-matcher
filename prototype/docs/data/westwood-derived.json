@@ -1,0 +1,1769 @@
+{
+ "_about": "tools/westwood/derive.js output: per song, Match engine (Westwood vocal = reference, each of 7 baseline vocals = target; EQ bands locked at 250 Hz / 1.4 kHz / 10 kHz) medians ('avg') and per-target values ('per'); Auto-Tune fit; width fit. 'quality' = [before, after] Match Quality per baseline target.",
+ "dryPitch": [
+  {
+   "w15": 0.3605769230769231,
+   "dev": 22.25856469548333,
+   "sd": 21.43771270956983
+  },
+  {
+   "w15": 0.34575569358178054,
+   "dev": 22.01067705497053,
+   "sd": 21.380858778905
+  }
+ ],
+ "songs": {
+  "legroom": {
+   "quality": [
+    [
+     46,
+     66
+    ],
+    [
+     43,
+     55
+    ],
+    [
+     43,
+     54
+    ],
+    [
+     33,
+     39
+    ],
+    [
+     25,
+     25
+    ],
+    [
+     40,
+     43
+    ],
+    [
+     32,
+     30
+    ]
+   ],
+   "avg": {
+    "eq.hpf": 80,
+    "eq.lowGain": 0.21184091778392458,
+    "eq.lowFreq": 250,
+    "eq.midGain": 0,
+    "eq.midFreq": 1400,
+    "eq.midQ": 1,
+    "eq.highGain": 5.070243357919242,
+    "eq.highFreq": 10000,
+    "deess.amount": 0,
+    "deess.freq": 6500,
+    "comp.threshold": -21.385554701149395,
+    "comp.ratio": 2.7025566360475435,
+    "comp.attack": 10,
+    "comp.release": 120,
+    "comp.makeup": 0,
+    "reverb.mix": 0,
+    "reverb.decay": 1.2,
+    "global.output": 8.394193798834312
+   },
+   "per": [
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": -2.151812422441065,
+     "eq.lowFreq": 250,
+     "eq.midGain": -0.31282074143026767,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 9,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -20,
+     "comp.ratio": 2.5,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 0,
+     "reverb.decay": 1.2,
+     "global.output": 8.859024233002284
+    },
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": 9,
+     "eq.lowFreq": 250,
+     "eq.midGain": -0.20254317969209587,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 6.501980909871306,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -21.385554701149395,
+     "comp.ratio": 2.7025566360475435,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 10.455309829034691,
+     "reverb.decay": 1.982466561073656,
+     "global.output": 8.394193798834312
+    },
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": 5.550514811596668,
+     "eq.lowFreq": 250,
+     "eq.midGain": 1.2505674085346548,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 6.77821257265657,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -16.23787341417087,
+     "comp.ratio": 1.5,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 0,
+     "reverb.decay": 1.2,
+     "global.output": 5.951888845251945
+    },
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": 0.21184091778392458,
+     "eq.lowFreq": 250,
+     "eq.midGain": -2.9289549556791954,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": -1.0838120229680985,
+     "eq.highFreq": 10000,
+     "deess.amount": 36.203759709077566,
+     "deess.freq": 6500,
+     "comp.threshold": -26.3501765826031,
+     "comp.ratio": 4.1324353207615525,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 0,
+     "reverb.decay": 1.2,
+     "global.output": 11.11482981901727
+    },
+    {
+     "eq.hpf": 120,
+     "eq.lowGain": -9,
+     "eq.lowFreq": 250,
+     "eq.midGain": 5.299900702945595,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": -1.511889368990047,
+     "eq.highFreq": 10000,
+     "deess.amount": 23.785283757633948,
+     "deess.freq": 6500,
+     "comp.threshold": -24.726852469200594,
+     "comp.ratio": 3.618770849643517,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 3.0680480629288165,
+     "reverb.decay": 1.982466561073656,
+     "global.output": 8.36939478744816
+    },
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": 2.823733650830067,
+     "eq.lowFreq": 250,
+     "eq.midGain": 1.2422577299543485,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 5.070243357919242,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -27.1062393752094,
+     "comp.ratio": 4.358788212721992,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 0,
+     "reverb.decay": 1.2,
+     "global.output": 11.21399991749784
+    },
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": 0,
+     "eq.lowFreq": 250,
+     "eq.midGain": 0,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 0,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -20,
+     "comp.ratio": 2.5,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 0,
+     "reverb.decay": 1.2,
+     "global.output": 0
+    }
+   ],
+   "tune": {
+    "retune": 12,
+    "humanize": 70,
+    "transition": 0,
+    "sim": {
+     "w15": 0.8152870680044593,
+     "dev": 6.584826576811054,
+     "sd": 9.703252062947243
+    },
+    "target": {
+     "tuningOffsetCents": 47,
+     "within15c": 0.7172643869891576,
+     "medianDevCents": 8.205510236187052,
+     "noteCount": 59,
+     "medianNoteLenMs": 110,
+     "medianInNoteStdCents": 9.73061355257225,
+     "stepJumpsPerVoicedSec": 4.08673894912427
+    }
+   },
+   "width": {
+    "target": -10.360130493527073,
+    "doubleMix": 40,
+    "globalWidth": 130,
+    "got": -10.271207376951674
+   }
+  },
+  "ur-all-mine": {
+   "quality": [
+    [
+     29,
+     44
+    ],
+    [
+     48,
+     63
+    ],
+    [
+     47,
+     60
+    ],
+    [
+     42,
+     43
+    ],
+    [
+     38,
+     36
+    ],
+    [
+     38,
+     47
+    ],
+    [
+     40,
+     40
+    ]
+   ],
+   "avg": {
+    "eq.hpf": 80,
+    "eq.lowGain": -0.44441027304206626,
+    "eq.lowFreq": 250,
+    "eq.midGain": 0,
+    "eq.midFreq": 1400,
+    "eq.midQ": 1,
+    "eq.highGain": 8.464451987363507,
+    "eq.highFreq": 10000,
+    "deess.amount": 0,
+    "deess.freq": 6500,
+    "comp.threshold": -20.025297030367273,
+    "comp.ratio": 2.5,
+    "comp.attack": 10,
+    "comp.release": 120,
+    "comp.makeup": 0,
+    "reverb.mix": 0,
+    "reverb.decay": 1.2,
+    "global.output": 6.020702147785553
+   },
+   "per": [
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": -4.756338495415258,
+     "eq.lowFreq": 250,
+     "eq.midGain": -1.1721399827134407,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 9,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -19.57383222488625,
+     "comp.ratio": 2.0951568867373314,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 0,
+     "reverb.decay": 1.2,
+     "global.output": 6.459239412177698
+    },
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": 8.372904814444158,
+     "eq.lowFreq": 250,
+     "eq.midGain": -1.000813433466678,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 9,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -20.025297030367273,
+     "comp.ratio": 2.277476113928131,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 10.08526685869812,
+     "reverb.decay": 2.2140386981309392,
+     "global.output": 5.293099430436161
+    },
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": 2.511898988281483,
+     "eq.lowFreq": 250,
+     "eq.midGain": 0.4853197595956093,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 9,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -16.702671343630094,
+     "comp.ratio": 1.5,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 0,
+     "reverb.decay": 1.2,
+     "global.output": 4.486431093268116
+    },
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": -2.6042812929369634,
+     "eq.lowFreq": 250,
+     "eq.midGain": -3.9342705239808535,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 2.911545979356986,
+     "eq.highFreq": 10000,
+     "deess.amount": 40.91427188591403,
+     "deess.freq": 6500,
+     "comp.threshold": -25.1436517932261,
+     "comp.ratio": 3.755396324081239,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 0,
+     "reverb.decay": 1.2,
+     "global.output": 8.746733189375096
+    },
+    {
+     "eq.hpf": 120,
+     "eq.lowGain": -9,
+     "eq.lowFreq": 250,
+     "eq.midGain": 4.582417968203646,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 1.156873458663273,
+     "eq.highFreq": 10000,
+     "deess.amount": 15.858518569687835,
+     "deess.freq": 6500,
+     "comp.threshold": -23.366594798418475,
+     "comp.ratio": 3.193690327524105,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 4.99781587173951,
+     "reverb.decay": 2.2140386981309392,
+     "global.output": 6.020702147785553
+    },
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": -0.44441027304206626,
+     "eq.lowFreq": 250,
+     "eq.midGain": 0.4892278690555922,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 8.464451987363507,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -26.359179750471743,
+     "comp.ratio": 4.125332079991472,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 4.191323919018348,
+     "reverb.decay": 2.2140386981309392,
+     "global.output": 9.62193515877799
+    },
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": 0,
+     "eq.lowFreq": 250,
+     "eq.midGain": 0,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 0,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -20,
+     "comp.ratio": 2.5,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 0,
+     "reverb.decay": 1.2,
+     "global.output": 0
+    }
+   ],
+   "tune": {
+    "retune": 4,
+    "humanize": 70,
+    "transition": 10,
+    "sim": {
+     "w15": 0.9136854992833254,
+     "dev": 3.3394892702705903,
+     "sd": 5.158130629968672
+    },
+    "target": {
+     "tuningOffsetCents": -49,
+     "within15c": 0.9088689991863304,
+     "medianDevCents": 3.2951895824332667,
+     "noteCount": 55,
+     "medianNoteLenMs": 130,
+     "medianInNoteStdCents": 5.2754505435276595,
+     "stepJumpsPerVoicedSec": 3.254678600488202
+    }
+   },
+   "width": {
+    "target": -10.019857073857217,
+    "doubleMix": 40,
+    "globalWidth": 130,
+    "got": -10.271207376951674
+   }
+  },
+  "separation": {
+   "quality": [
+    [
+     33,
+     53
+    ],
+    [
+     55,
+     79
+    ],
+    [
+     50,
+     69
+    ],
+    [
+     44,
+     49
+    ],
+    [
+     32,
+     31
+    ],
+    [
+     42,
+     51
+    ],
+    [
+     45,
+     45
+    ]
+   ],
+   "avg": {
+    "eq.hpf": 80,
+    "eq.lowGain": -1.4081173830083324,
+    "eq.lowFreq": 250,
+    "eq.midGain": 0,
+    "eq.midFreq": 1400,
+    "eq.midQ": 1,
+    "eq.highGain": 7.764827136242162,
+    "eq.highFreq": 10000,
+    "deess.amount": 0,
+    "deess.freq": 6500,
+    "comp.threshold": -20,
+    "comp.ratio": 2.5,
+    "comp.attack": 10,
+    "comp.release": 120,
+    "comp.makeup": 0,
+    "reverb.mix": 0,
+    "reverb.decay": 1.2,
+    "global.output": 7.435531164364136
+   },
+   "per": [
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": -6.628255436368861,
+     "eq.lowFreq": 250,
+     "eq.midGain": -1.481856558924406,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 9,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -20,
+     "comp.ratio": 2.5,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 0,
+     "reverb.decay": 1.2,
+     "global.output": 8.372454823180696
+    },
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": 6.194076965115276,
+     "eq.lowFreq": 250,
+     "eq.midGain": -1.2539322443795906,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 8.336218233681373,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -20,
+     "comp.ratio": 2.5,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 5.21458496100792,
+     "reverb.decay": 2.0711708247032075,
+     "global.output": 7.176533897455364
+    },
+    {
+     "eq.hpf": 100,
+     "eq.lowGain": 1.968376208958023,
+     "eq.lowFreq": 250,
+     "eq.midGain": 0.4108282092430025,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 9,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -17.214845683865704,
+     "comp.ratio": 1.5,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 0,
+     "reverb.decay": 1.2,
+     "global.output": 5.9231958069440225
+    },
+    {
+     "eq.hpf": 100,
+     "eq.lowGain": -3.2661154515670354,
+     "eq.lowFreq": 250,
+     "eq.midGain": -3.549506471943408,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 0.6231010866417156,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -27.708533285105506,
+     "comp.ratio": 4.556921790293555,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 0,
+     "reverb.decay": 1.2,
+     "global.output": 11.626574114335003
+    },
+    {
+     "eq.hpf": 120,
+     "eq.lowGain": -9,
+     "eq.lowFreq": 250,
+     "eq.midGain": 4.367168935937652,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 0.707193148162715,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -24.36802648081939,
+     "comp.ratio": 3.5066377282743897,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 3.8072502598417435,
+     "reverb.decay": 2.0711708247032075,
+     "global.output": 7.435531164364136
+    },
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": -1.4081173830083324,
+     "eq.lowFreq": 250,
+     "eq.midGain": 0.19768750891778178,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 7.764827136242162,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -26.25873488169228,
+     "comp.ratio": 4.093943058497892,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 3.0007583071205812,
+     "reverb.decay": 2.0711708247032075,
+     "global.output": 10.074210135619609
+    },
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": 0,
+     "eq.lowFreq": 250,
+     "eq.midGain": 0,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 0,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -20,
+     "comp.ratio": 2.5,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 0,
+     "reverb.decay": 1.2,
+     "global.output": 0
+    }
+   ],
+   "tune": {
+    "retune": 6,
+    "humanize": 20,
+    "transition": 10,
+    "sim": {
+     "w15": 0.8971571906354515,
+     "dev": 3.9048053956065587,
+     "sd": 6.887233103756431
+    },
+    "target": {
+     "tuningOffsetCents": 49,
+     "within15c": 0.8711615487316422,
+     "medianDevCents": 3.861434321215995,
+     "noteCount": 67,
+     "medianNoteLenMs": 120,
+     "medianInNoteStdCents": 6.5979123973295515,
+     "stepJumpsPerVoicedSec": 2.1361815754339117
+    }
+   },
+   "width": {
+    "target": -10.351398051115915,
+    "doubleMix": 40,
+    "globalWidth": 130,
+    "got": -10.271207376951674
+   }
+  },
+  "crying-alive": {
+   "quality": [
+    [
+     28,
+     36
+    ],
+    [
+     35,
+     45
+    ],
+    [
+     31,
+     33
+    ],
+    [
+     40,
+     51
+    ],
+    [
+     35,
+     42
+    ],
+    [
+     45,
+     61
+    ],
+    [
+     43,
+     56
+    ]
+   ],
+   "avg": {
+    "eq.hpf": 80,
+    "eq.lowGain": 3.317788568294971,
+    "eq.lowFreq": 250,
+    "eq.midGain": -1.6476339745053739,
+    "eq.midFreq": 1400,
+    "eq.midQ": 1,
+    "eq.highGain": 8.71915885241124,
+    "eq.highFreq": 10000,
+    "deess.amount": 10.723354313491507,
+    "deess.freq": 6500,
+    "comp.threshold": -13.976289030384297,
+    "comp.ratio": 1.5,
+    "comp.attack": 10,
+    "comp.release": 120,
+    "comp.makeup": 0,
+    "reverb.mix": 0,
+    "reverb.decay": 1.2,
+    "global.output": 6.496977657711344
+   },
+   "per": [
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": 1.1087074615907362,
+     "eq.lowFreq": 250,
+     "eq.midGain": -2.3637943110838324,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 9,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -6,
+     "comp.ratio": 1.5,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 0,
+     "reverb.decay": 1.2,
+     "global.output": 6.829439491159455
+    },
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": 9,
+     "eq.lowFreq": 250,
+     "eq.midGain": -1.6476339745053739,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 9,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -6,
+     "comp.ratio": 1.5,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 0,
+     "reverb.decay": 1.2,
+     "global.output": 5.250824570673508
+    },
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": 8.859347942004696,
+     "eq.lowFreq": 250,
+     "eq.midGain": -0.17753287218550248,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 9,
+     "eq.highFreq": 10000,
+     "deess.amount": 6.655902429487991,
+     "deess.freq": 6500,
+     "comp.threshold": -6,
+     "comp.ratio": 1.5,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 0,
+     "reverb.decay": 1.2,
+     "global.output": 4.138994687626925
+    },
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": 3.317788568294971,
+     "eq.lowFreq": 250,
+     "eq.midGain": -4.900780679281662,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 2.661515661685967,
+     "eq.highFreq": 10000,
+     "deess.amount": 47.16917586612399,
+     "deess.freq": 6500,
+     "comp.threshold": -13.976289030384297,
+     "comp.ratio": 1.5,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 0,
+     "reverb.decay": 1.2,
+     "global.output": 7.444395037668585
+    },
+    {
+     "eq.hpf": 120,
+     "eq.lowGain": -6.264065331823597,
+     "eq.lowFreq": 250,
+     "eq.midGain": 3.9822434503124176,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 3.150203894958712,
+     "eq.highFreq": 10000,
+     "deess.amount": 47.053370064971304,
+     "deess.freq": 6500,
+     "comp.threshold": -16.34148843924552,
+     "comp.ratio": 1.5,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 0,
+     "reverb.decay": 1.2,
+     "global.output": 6.496977657711344
+    },
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": 6.928643505940992,
+     "eq.lowFreq": 250,
+     "eq.midGain": -0.3788878307369169,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 8.71915885241124,
+     "eq.highFreq": 10000,
+     "deess.amount": 10.723354313491507,
+     "deess.freq": 6500,
+     "comp.threshold": -14.76256609372508,
+     "comp.ratio": 1.5,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 0,
+     "reverb.decay": 1.2,
+     "global.output": 6.0104835564093015
+    },
+    {
+     "eq.hpf": 120,
+     "eq.lowGain": 3.134180448402186,
+     "eq.lowFreq": 250,
+     "eq.midGain": -4.931305316559559,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 8.271309151523864,
+     "eq.highFreq": 10000,
+     "deess.amount": 63.25004036010534,
+     "deess.freq": 6500,
+     "comp.threshold": -17.653759300119486,
+     "comp.ratio": 1.5,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 0,
+     "reverb.decay": 1.2,
+     "global.output": 7.7898673847317355
+    }
+   ],
+   "tune": {
+    "retune": 12,
+    "humanize": 70,
+    "transition": 0,
+    "sim": {
+     "w15": 0.8152870680044593,
+     "dev": 6.584826576811054,
+     "sd": 9.703252062947243
+    },
+    "target": {
+     "tuningOffsetCents": 47,
+     "within15c": 0.7359767891682786,
+     "medianDevCents": 6.09439187632006,
+     "noteCount": 41,
+     "medianNoteLenMs": 140,
+     "medianInNoteStdCents": 5.754448702226409,
+     "stepJumpsPerVoicedSec": 2.804642166344294
+    }
+   },
+   "width": {
+    "target": -8.763292060410535,
+    "doubleMix": 40,
+    "globalWidth": 130,
+    "got": -10.271207376951674
+   }
+  },
+  "right-now": {
+   "quality": [
+    [
+     26,
+     42
+    ],
+    [
+     42,
+     64
+    ],
+    [
+     40,
+     59
+    ],
+    [
+     35,
+     46
+    ],
+    [
+     34,
+     38
+    ],
+    [
+     31,
+     50
+    ],
+    [
+     32,
+     38
+    ]
+   ],
+   "avg": {
+    "eq.hpf": 80,
+    "eq.lowGain": -4.086279939595089,
+    "eq.lowFreq": 250,
+    "eq.midGain": -3.935209575193564,
+    "eq.midFreq": 1400,
+    "eq.midQ": 1,
+    "eq.highGain": 9,
+    "eq.highFreq": 10000,
+    "deess.amount": 0,
+    "deess.freq": 6500,
+    "comp.threshold": -25.436648435359384,
+    "comp.ratio": 3.8469577747478905,
+    "comp.attack": 10,
+    "comp.release": 120,
+    "comp.makeup": 0,
+    "reverb.mix": 18.17605555781838,
+    "reverb.decay": 3.0060346470005723,
+    "global.output": 9.775104841057015
+   },
+   "per": [
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": -6.745444201595197,
+     "eq.lowFreq": 250,
+     "eq.midGain": -4.746361005060989,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 9,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -20,
+     "comp.ratio": 2.5,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 18.17605555781838,
+     "reverb.decay": 3.0060346470005723,
+     "global.output": 8.522717552309945
+    },
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": 6.154826936536636,
+     "eq.lowFreq": 250,
+     "eq.midGain": -3.935209575193564,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 9,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -20,
+     "comp.ratio": 2.5,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 13.005116813485962,
+     "reverb.decay": 3.0060346470005723,
+     "global.output": 6.790095830764201
+    },
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": 0.8370459221486845,
+     "eq.lowFreq": 250,
+     "eq.midGain": -2.5859444757513357,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 9,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -18.644819298656916,
+     "comp.ratio": 1.932501016515221,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 0,
+     "reverb.decay": 1.2,
+     "global.output": 6.552475901640825
+    },
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": -4.086279939595089,
+     "eq.lowFreq": 250,
+     "eq.midGain": -6.846372803119181,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 3.1589539971844083,
+     "eq.highFreq": 10000,
+     "deess.amount": 12.424874891167274,
+     "deess.freq": 6500,
+     "comp.threshold": -25.436648435359384,
+     "comp.ratio": 3.8469577747478905,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 13.902653082596403,
+     "reverb.decay": 3.0060346470005723,
+     "global.output": 9.775104841057015
+    },
+    {
+     "eq.hpf": 120,
+     "eq.lowGain": -9,
+     "eq.lowFreq": 250,
+     "eq.midGain": 2.0719974169575686,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 4.331387393591722,
+     "eq.highFreq": 10000,
+     "deess.amount": 9.265845705438894,
+     "deess.freq": 6500,
+     "comp.threshold": -30.64488658988181,
+     "comp.ratio": 5.468156512356396,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 28.17276486460546,
+     "reverb.decay": 3.0060346470005723,
+     "global.output": 12
+    },
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": -2.7678112159659527,
+     "eq.lowFreq": 250,
+     "eq.midGain": -3.274868149806735,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 9,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -29.2666613051226,
+     "comp.ratio": 5.033920065819867,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 31.677120244274082,
+     "reverb.decay": 3.0060346470005723,
+     "global.output": 12
+    },
+    {
+     "eq.hpf": 120,
+     "eq.lowGain": -5.584321493365275,
+     "eq.lowFreq": 250,
+     "eq.midGain": -6.810992330100023,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 5.808874760194018,
+     "eq.highFreq": 10000,
+     "deess.amount": 7.116244586409046,
+     "deess.freq": 6500,
+     "comp.threshold": -32.3347225377875,
+     "comp.ratio": 5.742906579609665,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 21.94911494718326,
+     "reverb.decay": 3.0060346470005723,
+     "global.output": 12
+    }
+   ],
+   "tune": {
+    "retune": 12,
+    "humanize": 30,
+    "transition": 0,
+    "sim": {
+     "w15": 0.842699872591177,
+     "dev": 5.842809858109987,
+     "sd": 8.94095110683554
+    },
+    "target": {
+     "tuningOffsetCents": 49,
+     "within15c": 0.8406139315230224,
+     "medianDevCents": 5.855873827056968,
+     "noteCount": 37,
+     "medianNoteLenMs": 120,
+     "medianInNoteStdCents": 9.072739824066167,
+     "stepJumpsPerVoicedSec": 1.8890200708382525
+    }
+   },
+   "width": {
+    "target": -5.449264964201269,
+    "doubleMix": 40,
+    "globalWidth": 130,
+    "got": -10.271207376951674
+   }
+  },
+  "just-touched-down": {
+   "quality": [
+    [
+     26,
+     45
+    ],
+    [
+     57,
+     76
+    ],
+    [
+     45,
+     61
+    ],
+    [
+     42,
+     44
+    ],
+    [
+     31,
+     32
+    ],
+    [
+     36,
+     47
+    ],
+    [
+     41,
+     42
+    ]
+   ],
+   "avg": {
+    "eq.hpf": 80,
+    "eq.lowGain": -9,
+    "eq.lowFreq": 250,
+    "eq.midGain": -0.22538221401709566,
+    "eq.midFreq": 1400,
+    "eq.midQ": 1,
+    "eq.highGain": 6.419152527707052,
+    "eq.highFreq": 10000,
+    "deess.amount": 0,
+    "deess.freq": 6500,
+    "comp.threshold": -23.573544107919563,
+    "comp.ratio": 3.264737672422947,
+    "comp.attack": 10,
+    "comp.release": 120,
+    "comp.makeup": 0,
+    "reverb.mix": 0,
+    "reverb.decay": 1.2,
+    "global.output": 4.523739932796037
+   },
+   "per": [
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": -9,
+     "eq.lowFreq": 250,
+     "eq.midGain": -0.22538221401709566,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 9,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -20.886661233367764,
+     "comp.ratio": 2.505415951887805,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 0,
+     "reverb.decay": 1.2,
+     "global.output": 5.654143803681457
+    },
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": 0.08728682675040794,
+     "eq.lowFreq": 250,
+     "eq.midGain": -0.34569325929181466,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 7.130120131735473,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -20,
+     "comp.ratio": 2.5,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 2.8793241166760053,
+     "reverb.decay": 1.7909395233833776,
+     "global.output": 4.264742665887265
+    },
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": -5.444612560447651,
+     "eq.lowFreq": 250,
+     "eq.midGain": 1.131853785131478,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 6.75921893618417,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -19.26955102863675,
+     "comp.ratio": 2.12772968213392,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 0,
+     "reverb.decay": 1.2,
+     "global.output": 4.177523037152504
+    },
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": -9,
+     "eq.lowFreq": 250,
+     "eq.midGain": -2.8536916146351006,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": -0.5013689868546558,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -23.573544107919563,
+     "comp.ratio": 3.264737672422947,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 0,
+     "reverb.decay": 1.2,
+     "global.output": 4.331041741044608
+    },
+    {
+     "eq.hpf": 120,
+     "eq.lowGain": -9,
+     "eq.lowFreq": 250,
+     "eq.midGain": 5.275407921025424,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": -0.4989049537831883,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -24.22699242099728,
+     "comp.ratio": 3.4625645845799813,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 0,
+     "reverb.decay": 1.2,
+     "global.output": 4.523739932796037
+    },
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": -7.753459292395491,
+     "eq.lowFreq": 250,
+     "eq.midGain": 1.2604477311375473,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 6.419152527707052,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -26.40800561405361,
+     "comp.ratio": 4.140590162360807,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 0,
+     "reverb.decay": 1.2,
+     "global.output": 7.028343804806099
+    },
+    {
+     "eq.hpf": 120,
+     "eq.lowGain": -9,
+     "eq.lowFreq": 250,
+     "eq.midGain": -3.1099885415581987,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 2.3343996239688525,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -26.157175905752396,
+     "comp.ratio": 3.8124232570986964,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 0,
+     "reverb.decay": 1.2,
+     "global.output": 5.092790021809794
+    }
+   ],
+   "tune": {
+    "retune": 12,
+    "humanize": 70,
+    "transition": 0,
+    "sim": {
+     "w15": 0.8152870680044593,
+     "dev": 6.584826576811054,
+     "sd": 9.703252062947243
+    },
+    "target": {
+     "tuningOffsetCents": 48,
+     "within15c": 0.7992217898832685,
+     "medianDevCents": 6.575553122517874,
+     "noteCount": 61,
+     "medianNoteLenMs": 130,
+     "medianInNoteStdCents": 8.326054040852721,
+     "stepJumpsPerVoicedSec": 2.8793774319066148
+    }
+   },
+   "width": {
+    "target": -14.480152936105842,
+    "doubleMix": 10,
+    "globalWidth": 130,
+    "got": -14.393083781401245
+   }
+  },
+  "the-man": {
+   "quality": [
+    [
+     37,
+     58
+    ],
+    [
+     55,
+     58
+    ],
+    [
+     52,
+     55
+    ],
+    [
+     31,
+     36
+    ],
+    [
+     22,
+     24
+    ],
+    [
+     35,
+     38
+    ],
+    [
+     37,
+     34
+    ]
+   ],
+   "avg": {
+    "eq.hpf": 80,
+    "eq.lowGain": -4.30787223483539,
+    "eq.lowFreq": 250,
+    "eq.midGain": 1.9425879625081217,
+    "eq.midFreq": 1400,
+    "eq.midQ": 1,
+    "eq.highGain": 2.5091868470668786,
+    "eq.highFreq": 10000,
+    "deess.amount": 0,
+    "deess.freq": 6500,
+    "comp.threshold": -20.85990787571022,
+    "comp.ratio": 2.5,
+    "comp.attack": 10,
+    "comp.release": 120,
+    "comp.makeup": 0,
+    "reverb.mix": 0,
+    "reverb.decay": 1.2,
+    "global.output": 8.214899655684835
+   },
+   "per": [
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": -8.869207799518101,
+     "eq.lowFreq": 250,
+     "eq.midGain": 1.9425879625081217,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 9,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -20.85990787571022,
+     "comp.ratio": 2.4970555276198225,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 0,
+     "reverb.decay": 1.2,
+     "global.output": 8.214899655684835
+    },
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": 4.476034470192021,
+     "eq.lowFreq": 250,
+     "eq.midGain": 1.6482270600998916,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 4.48531430195548,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -20,
+     "comp.ratio": 2.5,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 0,
+     "reverb.decay": 1.2,
+     "global.output": 6.708180913498097
+    },
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": -1.1017171049200516,
+     "eq.lowFreq": 250,
+     "eq.midGain": 3.023951874883799,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 4.440676185097377,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -16.61231952309759,
+     "comp.ratio": 1.5,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 0,
+     "reverb.decay": 1.2,
+     "global.output": 5.38161879216087
+    },
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": -6.329559806930692,
+     "eq.lowFreq": 250,
+     "eq.midGain": -0.7499120838426141,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": -3.3395856116219735,
+     "eq.highFreq": 10000,
+     "deess.amount": 28.286696577963966,
+     "deess.freq": 6500,
+     "comp.threshold": -27.350057249429508,
+     "comp.ratio": 4.444898029144804,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 0,
+     "reverb.decay": 1.2,
+     "global.output": 11.450324284733277
+    },
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": -9,
+     "eq.lowFreq": 250,
+     "eq.midGain": 7.816842380026258,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": -2.8051065532892734,
+     "eq.highFreq": 10000,
+     "deess.amount": 19.200885143949492,
+     "deess.freq": 6500,
+     "comp.threshold": -27.823871555189037,
+     "comp.ratio": 4.586589314014905,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 0,
+     "reverb.decay": 1.2,
+     "global.output": 9.8483108740176
+    },
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": -4.30787223483539,
+     "eq.lowFreq": 250,
+     "eq.midGain": 3.5890338417860557,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 2.5091868470668786,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -28.467908752761026,
+     "comp.ratio": 4.784309893206875,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 0,
+     "reverb.decay": 1.2,
+     "global.output": 11.832190383697746
+    },
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": 0,
+     "eq.lowFreq": 250,
+     "eq.midGain": 0,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 0,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -20,
+     "comp.ratio": 2.5,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 0,
+     "reverb.decay": 1.2,
+     "global.output": 0
+    }
+   ],
+   "tune": {
+    "retune": 15,
+    "humanize": 55,
+    "transition": 0,
+    "sim": {
+     "w15": 0.7617952699474438,
+     "dev": 7.490382126173856,
+     "sd": 15.510169940630051
+    },
+    "target": {
+     "tuningOffsetCents": 46,
+     "within15c": 0.725718194254446,
+     "medianDevCents": 8.223842606759746,
+     "noteCount": 79,
+     "medianNoteLenMs": 120,
+     "medianInNoteStdCents": 12.689969057233313,
+     "stepJumpsPerVoicedSec": 1.8467852257181943
+    }
+   },
+   "width": {
+    "target": -10.280614538089488,
+    "doubleMix": 40,
+    "globalWidth": 130,
+    "got": -10.271207376951674
+   }
+  },
+  "something-2-prove": {
+   "quality": [
+    [
+     27,
+     39
+    ],
+    [
+     38,
+     54
+    ],
+    [
+     33,
+     43
+    ],
+    [
+     42,
+     50
+    ],
+    [
+     43,
+     43
+    ],
+    [
+     41,
+     60
+    ],
+    [
+     37,
+     43
+    ]
+   ],
+   "avg": {
+    "eq.hpf": 80,
+    "eq.lowGain": -0.14751186375060457,
+    "eq.lowFreq": 250,
+    "eq.midGain": -1.8337796126264243,
+    "eq.midFreq": 1400,
+    "eq.midQ": 1,
+    "eq.highGain": 8.47346346291832,
+    "eq.highFreq": 10000,
+    "deess.amount": 0,
+    "deess.freq": 6500,
+    "comp.threshold": -23.96103515610497,
+    "comp.ratio": 3.3794529393011334,
+    "comp.attack": 10,
+    "comp.release": 120,
+    "comp.makeup": 0,
+    "reverb.mix": 6.8282839554025525,
+    "reverb.decay": 2.4336948681705044,
+    "global.output": 7.7515863607319915
+   },
+   "per": [
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": -2.4799646703162694,
+     "eq.lowFreq": 250,
+     "eq.midGain": -2.2590768698449493,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 9,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -18.42665390263847,
+     "comp.ratio": 1.7366636610349016,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 0,
+     "reverb.decay": 1.2,
+     "global.output": 7.7515863607319915
+    },
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": 9,
+     "eq.lowFreq": 250,
+     "eq.midGain": -1.8337796126264243,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 9,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -20,
+     "comp.ratio": 2.5,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 13.206142841058197,
+     "reverb.decay": 2.4336948681705044,
+     "global.output": 6.74793357034121
+    },
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": 4.444137332881999,
+     "eq.lowFreq": 250,
+     "eq.midGain": -0.33390592219444476,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 8.572773960467241,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -19.00359376374444,
+     "comp.ratio": 2.0446180368550726,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 0,
+     "reverb.decay": 1.2,
+     "global.output": 6.988717080868817
+    },
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": -0.14751186375060457,
+     "eq.lowFreq": 250,
+     "eq.midGain": -4.263329669458822,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 1.2096570642003919,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -26.583449201049728,
+     "comp.ratio": 4.205333014026124,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 0.15710967127834374,
+     "reverb.decay": 2.4336948681705044,
+     "global.output": 11.507234508270429
+    },
+    {
+     "eq.hpf": 120,
+     "eq.lowGain": -9,
+     "eq.lowFreq": 250,
+     "eq.midGain": 3.809648213699515,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 1.31465007049989,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -23.96103515610497,
+     "comp.ratio": 3.3794529393011334,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 6.8282839554025525,
+     "reverb.decay": 2.4336948681705044,
+     "global.output": 7.33493397651235
+    },
+    {
+     "eq.hpf": 80,
+     "eq.lowGain": 2.6321170239552982,
+     "eq.lowFreq": 250,
+     "eq.midGain": -0.4741861902868259,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 8.47346346291832,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -25.36734426020538,
+     "comp.ratio": 3.815383489283236,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 9.595254476239392,
+     "reverb.decay": 2.4336948681705044,
+     "global.output": 9.629257687838454
+    },
+    {
+     "eq.hpf": 120,
+     "eq.lowGain": -1.443281368828459,
+     "eq.lowFreq": 250,
+     "eq.midGain": -4.475871065678899,
+     "eq.midFreq": 1400,
+     "eq.midQ": 1,
+     "eq.highGain": 4.092777966943729,
+     "eq.highFreq": 10000,
+     "deess.amount": 0,
+     "deess.freq": 6500,
+     "comp.threshold": -31.085729657845363,
+     "comp.ratio": 5.352596304627747,
+     "comp.attack": 10,
+     "comp.release": 120,
+     "comp.makeup": 0,
+     "reverb.mix": 14.005604064687482,
+     "reverb.decay": 2.4336948681705044,
+     "global.output": 12
+    }
+   ],
+   "tune": {
+    "retune": 10,
+    "humanize": 0,
+    "transition": 5,
+    "sim": {
+     "w15": 0.8844362159579551,
+     "dev": 4.934947136732859,
+     "sd": 7.408828641795077
+    },
+    "target": {
+     "tuningOffsetCents": 49,
+     "within15c": 0.8630245447347585,
+     "medianDevCents": 4.168469458605273,
+     "noteCount": 56,
+     "medianNoteLenMs": 160,
+     "medianInNoteStdCents": 7.724213462223261,
+     "stepJumpsPerVoicedSec": 0.395882818685669
+    }
+   },
+   "width": {
+    "target": -11.470095043333941,
+    "doubleMix": 40,
+    "globalWidth": 115,
+    "got": -11.336117616006549
+   }
+  }
+ }
+}

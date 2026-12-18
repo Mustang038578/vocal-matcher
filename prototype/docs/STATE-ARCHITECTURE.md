@@ -9,7 +9,7 @@
 | `js/dsp.js` | Offline audio chain (EQ, de-esser, compressor, saturator, 8-bit, doubler, chorus, delay, reverb, width, output, safety limiter). | no |
 | `js/analysis.js` | Real measurements: spectrum, RMS, crest, BS.1770 LUFS, centroid, sibilance, dynamics, ambience estimate, pitch track + key estimate; browser file decoding. | no (uses `OfflineAudioContext` only to decode) |
 | `js/match.js` | Closed-loop match engine and the Match Quality score. | no |
-| `js/presets.js` | **Central preset database** (21 presets × 3 variants, documentation fields, calibrated output trims). | no |
+| `js/presets.js` | **Central preset database** (26 presets × 3 variants, documentation fields, calibrated output trims). | no |
 | `js/store.js` | **Single source of truth** for state + undo/redo + locks + snapshots + persistence. | no |
 | `app.js` | UI only: builds the original markup, renders from the store, forwards input to the store. | yes |
 

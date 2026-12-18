@@ -1,0 +1,171 @@
+{
+ "_about": "tools/westwood/final-check.js output for the stored presets: Match Quality vs own songs on two dry test voices (v249 = reference.wav, v106 = my_vocal.wav), and Auto-Tune simulation vs measured song statistics.",
+ "quality": {
+  "westwood-emo": {
+   "v249": {
+    "preset": 45.25,
+    "neutral": 46.125,
+    "trapSing": 40.25,
+    "oldWestwoodEmo": 42.625
+   },
+   "v106": {
+    "preset": 18.375,
+    "neutral": 17,
+    "trapSing": 19.875,
+    "oldWestwoodEmo": 18.375
+   }
+  },
+  "westwood-rhythmic-dark": {
+   "v249": {
+    "preset": 34,
+    "neutral": 36,
+    "trapSing": 31,
+    "oldWestwoodEmo": 33
+   },
+   "v106": {
+    "preset": 29,
+    "neutral": 21.5,
+    "trapSing": 24.5,
+    "oldWestwoodEmo": 23
+   }
+  },
+  "westwood-polished-melody": {
+   "v249": {
+    "preset": 52.5,
+    "neutral": 53,
+    "trapSing": 46.5,
+    "oldWestwoodEmo": 48.5
+   },
+   "v106": {
+    "preset": 18.5,
+    "neutral": 16.5,
+    "trapSing": 18.5,
+    "oldWestwoodEmo": 17.5
+   }
+  },
+  "westwood-wide-ambient": {
+   "v249": {
+    "preset": 51,
+    "neutral": 51,
+    "trapSing": 45,
+    "oldWestwoodEmo": 48.5
+   },
+   "v106": {
+    "preset": 17,
+    "neutral": 14,
+    "trapSing": 16,
+    "oldWestwoodEmo": 15
+   }
+  },
+  "westwood-emotional": {
+   "v249": {
+    "preset": 47,
+    "neutral": 45,
+    "trapSing": 36,
+    "oldWestwoodEmo": 39
+   },
+   "v106": {
+    "preset": 21,
+    "neutral": 20,
+    "trapSing": 27,
+    "oldWestwoodEmo": 23
+   }
+  },
+  "westwood-punch": {
+   "v249": {
+    "preset": 47,
+    "neutral": 44,
+    "trapSing": 41,
+    "oldWestwoodEmo": 42
+   },
+   "v106": {
+    "preset": 18,
+    "neutral": 12,
+    "trapSing": 14,
+    "oldWestwoodEmo": 13
+   }
+  }
+ },
+ "tune": {
+  "westwood-emo": {
+   "simW15": 0.82263298295907,
+   "simDev": 6.421695235106029,
+   "songW15": [
+    0.7172643869891576,
+    0.9088689991863304,
+    0.8711615487316422,
+    0.7359767891682786,
+    0.8406139315230224,
+    0.7992217898832685,
+    0.725718194254446,
+    0.8630245447347585
+   ],
+   "songDev": [
+    8.205510236187052,
+    3.2951895824332667,
+    3.861434321215995,
+    6.09439187632006,
+    5.855873827056968,
+    6.575553122517874,
+    8.223842606759746,
+    4.168469458605273
+   ]
+  },
+  "westwood-rhythmic-dark": {
+   "simW15": 0.780393971970059,
+   "simDev": 7.2360283981208084,
+   "songW15": [
+    0.7172643869891576,
+    0.725718194254446
+   ],
+   "songDev": [
+    8.205510236187052,
+    8.223842606759746
+   ]
+  },
+  "westwood-polished-melody": {
+   "simW15": 0.9068074136008919,
+   "simDev": 3.56939973620527,
+   "songW15": [
+    0.9088689991863304,
+    0.8711615487316422
+   ],
+   "songDev": [
+    3.2951895824332667,
+    3.861434321215995
+   ]
+  },
+  "westwood-wide-ambient": {
+   "simW15": 0.8601290014333492,
+   "simDev": 5.551195064819225,
+   "songW15": [
+    0.8406139315230224,
+    0.8630245447347585
+   ],
+   "songDev": [
+    5.855873827056968,
+    4.168469458605273
+   ]
+  },
+  "westwood-emotional": {
+   "simW15": 0.8152870680044593,
+   "simDev": 6.584826576811054,
+   "songW15": [
+    0.7359767891682786
+   ],
+   "songDev": [
+    6.09439187632006
+   ]
+  },
+  "westwood-punch": {
+   "simW15": 0.82263298295907,
+   "simDev": 6.421695235106029,
+   "songW15": [
+    0.7992217898832685
+   ],
+   "songDev": [
+    6.575553122517874
+   ]
+  }
+ }
+}

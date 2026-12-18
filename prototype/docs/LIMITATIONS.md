@@ -21,11 +21,15 @@ Honest list of what is **not** real, not finished or not verified. "Real" below 
 
 ## Other limitations
 
-- **Artist presets are not the artists' chains.** They are interpretations of traits described in written sources; no audio was
-  listened to, and every source was read through search-result summaries (full pages were blocked in the research environment).
+- **Artist presets are not the artists' chains.** Factory/Underground presets are interpretations of traits described in written sources; no audio was
+  used, and every source was read through search-result summaries (full pages were blocked in the research environment).
   Quotes should be checked against the original pages before being shown to users (see `RESEARCH-NOTES.md` → Open items).
-- **"Westwood Emo" — artist not confirmed.** The Genius link could not be opened; the likeliest candidate is described as hyperpop,
-  not emo. The preset is generic emo-rap and does not claim an artist. Needs the user's confirmation.
+- **Westwood collection — measured, but from 30-second previews.** The artist is confirmed (Spotify `3ROUUVgC0l5pYp3wLQQ05v`), and the six
+  presets are built from measurements of separated vocals in the official previews, compared with a 7-song genre baseline. Limits:
+  only the preview section of each song; separated (not isolated) vocals that include doubles / harmonies / features; no listening, lyrics
+  or credits; not the artist's real chain. Details: `WESTWOOD-RESEARCH.md` §9.
+- **No reference-pitch (A = 440 Hz) control for Auto-Tune.** All 8 Westwood references sit ~48 cents off the A = 440 grid. To tune along
+  with a beat tuned that way, the plugin would need a calibration parameter (not added: it needs a UI control).
 - **Output calibration uses two test vocals** (one voice) normalised to −20 LUFS. Other voices/levels will land within a few LU,
   not exactly at unity. A very peaky vocal will make the safety limiter work harder (up to ~5 dB on single transients in tests).
 - **Match EQ is 3 bands + HPF**, limited to ±9 dB: very different voices (e.g. a dark male vocal vs. a bright female reference) cannot

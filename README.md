@@ -112,4 +112,4 @@ This project uses JUCE, which is free under the AGPLv3 or with a JUCE licence. S
 
 ## Browser prototype V2
 
-The `prototype/` folder holds the browser UI prototype (V2): real audio analysis and matching in JavaScript, a 21-preset database, and state management (undo, locks, snapshots, persistence). Start with [`prototype/README.md`](prototype/README.md).
+The `prototype/` folder holds the browser UI prototype (V2): real audio analysis and matching in JavaScript, a 26-preset database (including a 6-preset Westwood collection built from measured audio — see [`prototype/docs/WESTWOOD-RESEARCH.md`](prototype/docs/WESTWOOD-RESEARCH.md)), and state management (undo, locks, snapshots, persistence). Start with [`prototype/README.md`](prototype/README.md).

@@ -115,15 +115,17 @@ test('analysis: pitch of a 220 Hz tone', () => {
 });
 
 /* ---------------- presets ---------------- */
-test('presets: 21 presets (6 factory + 15 underground), every one complete', () => {
+test('presets: 26 presets (6 factory + 14 underground + 6 Westwood), every one complete', () => {
   const list = PR.list();
-  assert.equal(list.length, 21);
+  assert.equal(list.length, 26);
   assert.equal(PR.list('Factory').length, 6);
-  assert.equal(PR.list('Underground').length, 15);
+  assert.equal(PR.list('Underground').length, 14);
+  assert.equal(PR.list('Westwood').length, 6);
   const required = P.requiredPresetParamIds();
   const names = ['Default Match', 'Bright Pop Vocal', 'Warm Ballad', 'Rap / Hip-Hop', 'Broadcast Polish', 'Lo-Fi Texture',
-    'SL4YER Rage', 'Prettifun Plugg', 'Westwood Emo', 'Chipmunk Lead', 'Drill Rage', 'Plugg Bells', 'Gritty 808 Rage', 'Opium Dark',
-    'Plugg Ambient', 'Hyperpop Bright', 'Jersey Club Cut', 'Phonk Grit', 'Reggaeton Auto', 'Drill Dark', 'Trap Sing'];
+    'SL4YER Rage', 'Prettifun Plugg', 'Chipmunk Lead', 'Drill Rage', 'Plugg Bells', 'Gritty 808 Rage', 'Opium Dark',
+    'Plugg Ambient', 'Hyperpop Bright', 'Jersey Club Cut', 'Phonk Grit', 'Reggaeton Auto', 'Drill Dark', 'Trap Sing',
+    'Westwood Core', 'Westwood Rhythmic Dark', 'Westwood Polished Melody', 'Westwood Wide Ambient', 'Westwood Emotional', 'Westwood Punch'];
   assert.deepEqual(list.map((p) => p.name).sort(), names.slice().sort());
   list.forEach((p) => {
     PR.VARIANTS.forEach((v) => {
@@ -138,10 +140,19 @@ test('presets: 21 presets (6 factory + 15 underground), every one complete', () 
       ['eq.lowGain', 'eq.midGain', 'eq.highGain'].forEach((id) => assert.ok(Math.abs(pv.params[id]) <= 6, `${p.id}:${v} ${id}=${pv.params[id]}`));
     });
     ['identity', 'useCase', 'description', 'recommendedInput', 'mixNotes', 'limitations'].forEach((k) => assert.ok(p[k] && p[k].length > 10, `${p.id} lacks ${k}`));
-    assert.ok(p.references.length >= 1 && p.references.every((r) => ['D', 'W', 'I'].includes(r.label)));
+    assert.ok(p.references.length >= 1 && p.references.every((r) => ['D', 'W', 'I', 'M'].includes(r.label)));
+    // measured (M) references are only used by presets built from audio measurements
+    if (p.references.some((r) => r.label === 'M')) assert.equal(p.category, 'Westwood', p.id);
     assert.ok(p.variants.natural && p.variants.aggressive, p.id + ' variants');
   });
-  assert.equal(PR.getByName('westwood emo').identification, 'uncertain');
+  // old name still resolves (saved favourites / recents use the id, imports may use the name)
+  assert.equal(PR.getByName('westwood emo').id, 'westwood-emo');
+  assert.equal(PR.getByName('Westwood Emo').name, 'Westwood Core');
+  // Westwood collection: every preset tunes, cuts lows at >= 130 Hz and adds air (measured traits)
+  PR.list('Westwood').forEach((p) => {
+    assert.ok(p.params['autotune.on'] && p.params['eq.hpf'] >= 130 && p.params['eq.highGain'] >= 2.5, p.id);
+    assert.ok(/Westwood/.test(p.artist) && !p.identification, p.id);
+  });
   assert.deepEqual(PR.search('drill').map((p) => p.id), ['drill-rage', 'drill-dark']);
 });
 

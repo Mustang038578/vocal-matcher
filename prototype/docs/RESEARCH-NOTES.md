@@ -63,7 +63,11 @@ _Compiled 2026-12-18. Working notes for designing artist/genre presets. Not mark
 
 ## 3. "Westwood Emo" — Westwood
 
-**⚠ IDENTIFICATION UNCERTAIN — and the "emo" label is not supported.**
+> **Update (2026-12-18): resolved.** The user confirmed the artist (Spotify `3ROUUVgC0l5pYp3wLQQ05v` = Apple Music artist `1719387562`, the Dallas
+> artist behind _Glamour_ and _Luxury_). The generic preset was replaced by a six-preset **Westwood** collection built from measured audio:
+> see [`WESTWOOD-RESEARCH.md`](WESTWOOD-RESEARCH.md). The notes below are kept as the original research record.
+
+**⚠ (Original note) IDENTIFICATION UNCERTAIN — and the "emo" label is not supported.**
 
 - The Genius page (https://genius.com/artists/Westwood) **could not be opened** (fetching genius.com was blocked), and no search result returned that page's contents. I cannot confirm which artist it belongs to.
 - "Westwood" is an ambiguous name: search results include UK DJ Tim Westwood, a Danish pop-rock band, a Canadian country act and others (last.fm, Bandcamp, AllMusic).
@@ -307,7 +311,7 @@ All of the following are **Inference / common professional practice**, not sourc
 
 ## Open items / caveats for the build
 
-1. **Westwood**: confirm the artist and the "Emo" label with the user (see §3). Don't ship an artist-named "emo" preset based on the current evidence.
+1. **Westwood**: ~~confirm the artist~~ — done; see `WESTWOOD-RESEARCH.md`. The preset is now "Westwood Core" (id unchanged) plus five song-based presets.
 2. **Verify quotes**: every "Documented" item came from search-returned passages, not full-page reads. Open the FADER, Needle Drop, Complex, PAPER, Pitchfork, Sound On Sound and RBMA pages to confirm wording before quoting them in-app.
 3. **Artist names in preset titles**: the presets approximate *described traits*, not the artists' actual chains (with the partial exceptions of Future/Firkins and Central Cee/Donoghue). Consider in-app copy such as "inspired by the style of…" rather than implying an official or exact chain.
 4. **Keys/scales**: none documented for any preset.

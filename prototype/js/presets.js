@@ -1,7 +1,7 @@
 /* ============================================================
    VOCAL MATCHER v2 — Preset database
    ------------------------------------------------------------
-   21 presets (6 Factory + 15 Underground), each a COMPLETE
+   26 presets (6 Factory + 14 Underground + 6 Westwood), each a COMPLETE
    configuration of every preset parameter (see params.js).
    Each base preset is the "Medium" variant; "Natural" and
    "Aggressive" variants are stored as overrides.
@@ -10,7 +10,9 @@
    "inspired by described traits" — NOT the artists' real
    chains (which are not published). No audio was listened to.
    Labels: D = documented in a cited source, W = widely
-   described, I = inference (engineering interpretation).
+   described, I = inference (engineering interpretation),
+   M = measured from audio (Westwood collection: 30-s official previews,
+   see docs/WESTWOOD-RESEARCH.md).
 
    Key/Scale are song-dependent: presets never change them.
    Set Key/Scale for your song (or let Match estimate it).
@@ -245,37 +247,6 @@
   }, {
     natural: { 'shifter.on': false, 'shifter.formant': 0, 'autotune.retune': 28, 'eq.highGain': 2, 'delay.mix': 8 },
     aggressive: { 'shifter.formant': 3, 'autotune.retune': 8, 'autotune.humanize': 20, 'sat.drive': 25, 'delay.mix': 16, 'eq.highGain': 3.5, 'deess.amount': 50 },
-  });
-
-  add({
-    id: 'westwood-emo', name: 'Westwood Emo', category: 'Underground', version: 2,
-    artist: 'IDENTIFICATION UNCERTAIN — generic emo-rap preset (see notes)',
-    identification: 'uncertain',
-    identity: 'Sung, emotional melodic rap: clearly tuned but keeping the cracks, lush ambience.',
-    useCase: 'Melodic emo-rap / sung trap hooks.',
-    description: 'Generic emo-rap reading (artist not confirmed): retune 15 ms, medium humanize; warm-but-present EQ; 3:1 compression; light tape; lush 2.2 s hall and 1/4 delay; light doubles.',
-    references: [
-      { text: 'Artist behind the supplied Genius link could not be confirmed; sources found do not describe the likely candidate as emo.', label: 'D' },
-      { text: 'Emo rap: trap beats with vocals that are "usually sung" (Wikipedia: Emo rap).', label: 'D' },
-      { text: 'Processing values are generic emo-rap interpretation, not artist-specific.', label: 'I' },
-    ],
-    recommendedInput: 'Sung melodic vocal; set Key/Scale to the beat.',
-    mixNotes: 'For a cleaner, brighter (hyperpop-leaning) reading, use the Natural variant and raise High.',
-    limitations: 'Not tied to a confirmed artist. Name kept for compatibility with the original preset list.',
-    suggestedScale: 'Song key — not documented.',
-  }, {
-    'autotune.on': true, 'autotune.retune': 15, 'autotune.humanize': 40, 'autotune.transition': 40,
-    'eq.hpf': 85, 'eq.lowGain': 1, 'eq.lowFreq': 200, 'eq.midGain': 2, 'eq.midFreq': 3500, 'eq.midQ': 0.8,
-    'eq.highGain': 2, 'eq.highFreq': 12000,
-    'deess.amount': 35,
-    'comp.threshold': -24, 'comp.ratio': 3, 'comp.attack': 10, 'comp.release': 150, 'comp.makeup': 2.5,
-    'sat.on': true, 'sat.drive': 12, 'sat.mix': 35, 'sat.character': 'tape',
-    'double.on': true, 'double.mix': 18, 'double.detune': 8, 'double.delay': 20, 'double.width': 80,
-    'delay.on': true, 'delay.mix': 10, 'delay.division': '1/4', 'delay.feedback': 30, 'delay.tone': 4500,
-    'reverb.on': true, 'reverb.mix': 22, 'reverb.decay': 2.2, 'reverb.predelay': 30, 'reverb.tone': 6500,
-  }, {
-    natural: { 'autotune.retune': 25, 'autotune.humanize': 55, 'double.on': false, 'reverb.mix': 16, 'eq.highGain': 2.5, 'reverb.tone': 8500 },
-    aggressive: { 'autotune.retune': 6, 'autotune.humanize': 20, 'double.mix': 28, 'reverb.mix': 28, 'sat.drive': 22, 'comp.ratio': 4, 'comp.threshold': -27 },
   });
 
   add({
@@ -625,6 +596,212 @@
     aggressive: { 'autotune.retune': 6, 'autotune.humanize': 10, 'sat.drive': 25, 'comp.ratio': 4.5, 'comp.threshold': -27, 'delay.mix': 16 },
   });
 
+  /* ======================= WESTWOOD COLLECTION =======================
+     Built from MEASUREMENTS of the official 30-second Apple Music previews of 8 Westwood songs
+     (vocals separated with an open-source MDX-Net model), compared with 7 genre songs run through the
+     identical pipeline. Full method, per-song data, controls and limitations: docs/WESTWOOD-RESEARCH.md.
+     Label M = measured from those previews. These are NOT the artist's real chain (unpublished). */
+
+  const WESTWOOD_ARTIST = 'Westwood (Spotify artist 3ROUUVgC0l5pYp3wLQQ05v · Apple Music artist 1719387562)';
+  const WESTWOOD_COMMON_REFS = [
+    { text: 'All 8 reference previews show pitch correction: 72–91 % of voiced 10 ms frames lie within ±15 cents of a semitone grid (genre baseline median 80 %; dry untuned test vocals 33–36 %, unchanged by the separation step).', label: 'M' },
+    { text: 'Versus the genre baseline (median of 8 vs 7 songs): -7 dB at 98 Hz and -10 dB at 124 Hz (tight low end), +2 to +3 dB at 200–260 Hz (body), +3 dB at 9.8 kHz and +6 dB at 12.5 kHz (air); centroid 1527 vs 1355 Hz.', label: 'M' },
+    { text: 'Wider vocal image than the baseline: side/mid -10.3 dB vs -15.7 dB (stacked doubles / stereo layers; the analysis cannot tell doubles from harmonies or stereo FX).', label: 'M' },
+    { text: 'Every song\'s pitch grid sits about 48 cents (≈ a quarter-tone) off A = 440 Hz; baseline songs measure 0–1 cents. Cause unknown (beat tuning or whole-mix pitch change).', label: 'M' },
+    { text: 'Listing sites tag "Glamour" as Pop Rap / Contemporary R&B / Electronic / Rage (Rate Your Music); Apple Music files Westwood under Pop.', label: 'D' },
+    { text: 'Parameter values translate the measurements into this plugin\'s modules (EQ bands locked at 250 Hz / 1.4 kHz / 10 kHz, Auto-Tune fitted with the plugin\'s own correction model).', label: 'I' },
+  ];
+  const WESTWOOD_LIMITS = 'Derived from 30-second previews (which section of each song is unknown), separated from full mixes. Auto-Tune is not rendered as audio in the browser prototype. The plugin tunes to A = 440 Hz; Westwood\'s released vocals sit ~48 cents off that grid, so on a standard-tuned beat leave Key/Scale to your beat.';
+
+  add({
+    id: 'westwood-emo', name: 'Westwood Core', aliases: ['Westwood Emo'], category: 'Westwood', version: 3,
+    artist: WESTWOOD_ARTIST,
+    identity: 'The shared Westwood signature: melodic, clearly tuned, tight low end with body, extra air, wide doubles, mostly dry.',
+    useCase: 'Starting point for any Westwood-style melodic rap / pop-rap vocal.',
+    description: 'Medians across all 8 reference songs: Auto-Tune 12 ms with 60 % humanize and instant note changes; HPF 140 Hz, +1 dB body at 250 Hz, -1 dB at 1.4 kHz, +4.5 dB air at 10 kHz; light de-essing; 4:1 compression; light tape; 30 % doubler with 120 % width; short, low reverb.',
+    references: WESTWOOD_COMMON_REFS.concat([
+      { text: 'Auto-Tune fit, median of the 8 per-song fits: retune 12 ms, humanize 60 %, transition 0 ms (per-song fits reproduce each song\'s measured in-tune ratio and in-note steadiness).', label: 'M' },
+      { text: 'Match engine vs the baseline: 0 % reverb proposed for 6 of 8 songs, compression ratio 1.5–3.8:1 (median 2.6:1) on top of already-finished vocals.', label: 'M' },
+    ]),
+    recommendedInput: 'Dry, close-mic melodic vocal; mid-to-high register suits it best (measured median F0 of the reference vocals: 255 Hz).',
+    mixNotes: 'Pick a song-specific Westwood preset for a closer reading. Press Match with a Westwood song loaded as the reference to fit EQ and dynamics to your voice.',
+    limitations: WESTWOOD_LIMITS,
+    suggestedScale: 'Your beat\'s key (the reference songs\' keys could not be determined reliably).',
+  }, {
+    'autotune.on': true, 'autotune.retune': 12, 'autotune.humanize': 60, 'autotune.transition': 0,
+    'eq.hpf': 140, 'eq.lowGain': 1, 'eq.lowFreq': 250, 'eq.midGain': -1, 'eq.midFreq': 1400, 'eq.midQ': 1.0,
+    'eq.highGain': 4.5, 'eq.highFreq': 10000,
+    'deess.amount': 25, 'deess.freq': 7000,
+    'comp.threshold': -25, 'comp.ratio': 4, 'comp.attack': 8, 'comp.release': 120, 'comp.makeup': 3,
+    'sat.on': true, 'sat.drive': 12, 'sat.mix': 35, 'sat.character': 'tape',
+    'double.on': true, 'double.mix': 30, 'double.detune': 8, 'double.delay': 20, 'double.width': 100,
+    'reverb.on': true, 'reverb.mix': 5, 'reverb.decay': 1.4, 'reverb.predelay': 25, 'reverb.tone': 9000,
+    'global.width': 120,
+  }, {
+    natural: { 'autotune.retune': 22, 'autotune.humanize': 65, 'eq.highGain': 3, 'comp.ratio': 3, 'comp.threshold': -22, 'double.mix': 18, 'global.width': 110, 'sat.drive': 8 },
+    aggressive: { 'autotune.retune': 4, 'autotune.humanize': 25, 'autotune.transition': 0, 'eq.highGain': 6, 'deess.amount': 32, 'comp.ratio': 5, 'comp.threshold': -28, 'double.mix': 40, 'global.width': 130, 'sat.drive': 18 },
+  });
+
+  add({
+    id: 'westwood-rhythmic-dark', name: 'Westwood Rhythmic Dark', category: 'Westwood', version: 1,
+    artist: WESTWOOD_ARTIST,
+    identity: 'The darker, rhythm-first reading of "Legroom" and "The Man": forward and dry, looser tuning, less air.',
+    useCase: 'Rhythmic melodic verses that should sit forward without sparkle.',
+    description: 'Auto-Tune 14 ms, 60 % humanize, instant note changes; HPF 140 Hz, -2 dB below 250 Hz, +1 dB at 1.4 kHz, only +2.5 dB air; 3.5:1 compression with a fast release; tape; 30 % doubler; no reverb.',
+    references: WESTWOOD_COMMON_REFS.concat([
+      { text: 'Legroom and The Man are the darkest references: centroid 1030 / 1111 Hz (others 1480–1779 Hz), high band -14.0 / -14.3 dB re total (others -9.2 to -11.0).', label: 'M' },
+      { text: 'Loosest tuning of the set: 72 % / 73 % of frames within ±15 cents, median 8.2 cents off-grid; fitted retune 12–15 ms with high humanize.', label: 'M' },
+      { text: 'Vocal sits forward: vocal stem -2.1 LU (Legroom) and -0.1 LU (The Man) relative to the separated instrumental (set median -3.0 LU).', label: 'M' },
+      { text: 'Legroom has the most pitch movement between notes (4.1 jumps per voiced second; set median 2.5) — consistent with busy, rhythmic melodic phrasing.', label: 'M' },
+      { text: 'Match engine proposed 0 % (Legroom) and 1.8 % (The Man) reverb relative to the baseline; a constrained search on a test vocal also chose no reverb.', label: 'M' },
+    ]),
+    recommendedInput: 'Rhythmic, close-mic melodic rap.',
+    mixNotes: 'If the beat is bright, keep the air low; if your mic is dull, raise High by 1–2 dB.',
+    limitations: WESTWOOD_LIMITS,
+    suggestedScale: 'Your beat\'s key.',
+  }, {
+    'autotune.on': true, 'autotune.retune': 14, 'autotune.humanize': 60, 'autotune.transition': 0,
+    'eq.hpf': 140, 'eq.lowGain': -2, 'eq.lowFreq': 250, 'eq.midGain': 1, 'eq.midFreq': 1400, 'eq.midQ': 1.0,
+    'eq.highGain': 2.5, 'eq.highFreq': 10000,
+    'deess.amount': 25, 'deess.freq': 6500,
+    'comp.threshold': -24, 'comp.ratio': 3.5, 'comp.attack': 8, 'comp.release': 110, 'comp.makeup': 3,
+    'sat.on': true, 'sat.drive': 14, 'sat.mix': 35, 'sat.character': 'tape',
+    'double.on': true, 'double.mix': 30, 'double.detune': 8, 'double.delay': 20, 'double.width': 100,
+    'reverb.on': false, 'reverb.mix': 0, 'reverb.decay': 1.2, 'reverb.predelay': 20, 'reverb.tone': 8000,
+    'global.width': 120,
+  }, {
+    natural: { 'autotune.retune': 24, 'autotune.humanize': 70, 'comp.ratio': 2.5, 'comp.threshold': -21, 'double.mix': 18, 'global.width': 110, 'sat.drive': 8 },
+    aggressive: { 'autotune.retune': 6, 'autotune.humanize': 35, 'comp.ratio': 5, 'comp.threshold': -28, 'comp.release': 80, 'sat.drive': 22, 'double.mix': 38 },
+  });
+
+  add({
+    id: 'westwood-polished-melody', name: 'Westwood Polished Melody', category: 'Westwood', version: 1,
+    artist: WESTWOOD_ARTIST,
+    identity: 'The tight, glossy melodic reading of "Ur All Mine" and "Separation": the hardest tuning of the set, bright and wide.',
+    useCase: 'Sung hooks and melodic verses that should sound polished and fully in tune.',
+    description: 'Auto-Tune 5 ms, 40 % humanize, 10 ms transitions; HPF 140 Hz, flat body, -0.5 dB at 1.4 kHz, +5 dB air; 4:1 compression; light tape; 35 % doubler with 125 % width; very little reverb.',
+    references: WESTWOOD_COMMON_REFS.concat([
+      { text: 'Tightest tuning of the set: 91 % (Ur All Mine) and 87 % (Separation) of frames within ±15 cents, median 3.3 / 3.9 cents off-grid, in-note steadiness 5.3 / 6.6 cents.', label: 'M' },
+      { text: 'Auto-Tune fit: Ur All Mine retune 4 ms / humanize 70 % / transition 10 ms; Separation 6 ms / 20 % / 10 ms (simulated stats match within 0.03 and 0.5 cents).', label: 'M' },
+      { text: 'Brighter than the dark pair: centroid 1553 / 1480 Hz; match vs baseline proposed +8.5 / +7.8 dB at 10 kHz (median over 7 baseline vocals).', label: 'M' },
+      { text: '"Separation" features onlywoke; which voice(s) the 30-second preview contains is not known.', label: 'D' },
+    ]),
+    recommendedInput: 'Sung, sustained melodic vocal with a clean top end; set Key/Scale to the beat before tuning.',
+    mixNotes: 'Natural keeps a little drift; Aggressive is a near-instant, hard-tuned reading.',
+    limitations: WESTWOOD_LIMITS,
+    suggestedScale: 'Your beat\'s key.',
+  }, {
+    'autotune.on': true, 'autotune.retune': 5, 'autotune.humanize': 40, 'autotune.transition': 10,
+    'eq.hpf': 140, 'eq.lowGain': 0, 'eq.lowFreq': 250, 'eq.midGain': -0.5, 'eq.midFreq': 1400, 'eq.midQ': 1.0,
+    'eq.highGain': 5, 'eq.highFreq': 10000,
+    'deess.amount': 30, 'deess.freq': 7000,
+    'comp.threshold': -24, 'comp.ratio': 4, 'comp.attack': 8, 'comp.release': 120, 'comp.makeup': 3,
+    'sat.on': true, 'sat.drive': 10, 'sat.mix': 30, 'sat.character': 'tape',
+    'double.on': true, 'double.mix': 35, 'double.detune': 7, 'double.delay': 18, 'double.width': 100,
+    'reverb.on': true, 'reverb.mix': 4, 'reverb.decay': 1.4, 'reverb.predelay': 25, 'reverb.tone': 9500,
+    'global.width': 125,
+  }, {
+    natural: { 'autotune.retune': 14, 'autotune.humanize': 55, 'eq.highGain': 3.5, 'comp.ratio': 3, 'comp.threshold': -21, 'double.mix': 22, 'global.width': 112 },
+    aggressive: { 'autotune.retune': 2, 'autotune.humanize': 15, 'autotune.transition': 5, 'eq.highGain': 6, 'deess.amount': 38, 'comp.ratio': 5, 'comp.threshold': -28, 'double.mix': 45, 'global.width': 130 },
+  });
+
+  add({
+    id: 'westwood-wide-ambient', name: 'Westwood Wide Ambient', category: 'Westwood', version: 1,
+    artist: WESTWOOD_ARTIST,
+    identity: 'The spacious reading of "Right Now" and "Something 2 Prove": widest image, longest ambience, scooped mids, most air.',
+    useCase: 'Big melodic hooks and atmospheric verses.',
+    description: 'Auto-Tune 11 ms, 15 % humanize; HPF 140 Hz, -2 dB below 250 Hz, -3 dB at 1.4 kHz, +5 dB air; 4.5:1 compression; more tape drive; 40 % doubler with 130 % width; 2.7 s reverb at 14 %.',
+    references: WESTWOOD_COMMON_REFS.concat([
+      { text: 'Right Now has the widest vocal image of the set (side/mid -5.4 dB, L/R correlation 0.56; set median -10.3 dB) and the brightest tone (centroid 1779 Hz).', label: 'M' },
+      { text: 'Longest ambience: decay estimates 2.5 s (Right Now) and 2.0 s (Something 2 Prove), set median 1.7 s; match vs baseline proposed reverb 18 % / 3.0 s and 7 % / 2.4 s — the only two songs with clear extra reverb.', label: 'M' },
+      { text: 'Match vs baseline proposed -3.9 dB (Right Now) and -1.8 dB (Something 2 Prove) at 1.4 kHz, and the strongest compression (3.8 / 3.4:1).', label: 'M' },
+      { text: 'Right Now has the highest noise/grit proxy of the set (spectral flatness 0.14 vs set median 0.05) — breath, distortion or reverb noise; the analysis cannot separate these.', label: 'M' },
+      { text: 'Auto-Tune fit: Right Now retune 12 ms / humanize 30 %; Something 2 Prove 10 ms / 0 %.', label: 'M' },
+      { text: 'The doubler cannot reach the full width measured on Right Now (it tops out around -10 dB side/mid on the test vocal).', label: 'I' },
+    ]),
+    recommendedInput: 'Melodic hook or verse with space around it in the beat.',
+    mixNotes: 'Set the tempo if you add delay. Lower Reverb Mix on dense beats.',
+    limitations: WESTWOOD_LIMITS,
+    suggestedScale: 'Your beat\'s key.',
+  }, {
+    'autotune.on': true, 'autotune.retune': 11, 'autotune.humanize': 15, 'autotune.transition': 5,
+    'eq.hpf': 140, 'eq.lowGain': -2, 'eq.lowFreq': 250, 'eq.midGain': -3, 'eq.midFreq': 1400, 'eq.midQ': 1.0,
+    'eq.highGain': 5, 'eq.highFreq': 10000,
+    'deess.amount': 30, 'deess.freq': 7000,
+    'comp.threshold': -25, 'comp.ratio': 4.5, 'comp.attack': 6, 'comp.release': 120, 'comp.makeup': 3.5,
+    'sat.on': true, 'sat.drive': 18, 'sat.mix': 40, 'sat.character': 'tape',
+    'double.on': true, 'double.mix': 40, 'double.detune': 9, 'double.delay': 22, 'double.width': 100,
+    'reverb.on': true, 'reverb.mix': 14, 'reverb.decay': 2.7, 'reverb.predelay': 30, 'reverb.tone': 9000,
+    'global.width': 130,
+  }, {
+    natural: { 'autotune.retune': 20, 'autotune.humanize': 35, 'eq.midGain': -1.5, 'comp.ratio': 3.5, 'comp.threshold': -22, 'double.mix': 28, 'reverb.mix': 10, 'reverb.decay': 2.2, 'global.width': 118, 'sat.drive': 12 },
+    aggressive: { 'autotune.retune': 4, 'autotune.humanize': 5, 'eq.highGain': 6, 'deess.amount': 38, 'comp.ratio': 5.5, 'comp.threshold': -28, 'double.mix': 50, 'reverb.mix': 18, 'reverb.decay': 3.0, 'sat.drive': 25 },
+  });
+
+  add({
+    id: 'westwood-emotional', name: 'Westwood Emotional', category: 'Westwood', version: 1,
+    artist: WESTWOOD_ARTIST,
+    identity: 'The dynamic reading of "Crying Alive": light compression that keeps the performance\'s swings, warm body, natural-sounding tuning.',
+    useCase: 'Emotional melodic vocals with quiet and loud passages.',
+    description: 'Auto-Tune 12 ms, 70 % humanize; HPF 130 Hz, +2.5 dB body at 250 Hz, -1.5 dB at 1.4 kHz, +5 dB air; firmer de-essing; gentle 2:1 compression; tape; 35 % doubler; short reverb.',
+    references: WESTWOOD_COMMON_REFS.concat([
+      { text: 'Crying Alive has by far the widest level spread of the set: 28.1 dB (others 10.8–13.4 dB) and the widest pitch range (5th–95th percentile 100–498 Hz).', label: 'M' },
+      { text: 'Match vs baseline chose the lightest compression of the set on all 7 baseline vocals (1.5:1, threshold -14 dB) and +3.3 dB below 250 Hz.', label: 'M' },
+      { text: 'Only song where Match proposed real de-essing (10.7 % median) and a -1.6 dB dip at 1.4 kHz.', label: 'M' },
+      { text: 'Auto-Tune fit: retune 12 ms, humanize 70 % (74 % of frames within ±15 cents, in-note steadiness 5.8 cents).', label: 'M' },
+      { text: 'Vocal sits further back than most of the set: -4.65 LU relative to the separated instrumental.', label: 'M' },
+    ]),
+    recommendedInput: 'Expressive sung vocal with real dynamics; do not pre-compress it.',
+    mixNotes: 'Ride the fader for loud sections, or use Aggressive for more control.',
+    limitations: WESTWOOD_LIMITS,
+    suggestedScale: 'Your beat\'s key.',
+  }, {
+    'autotune.on': true, 'autotune.retune': 12, 'autotune.humanize': 70, 'autotune.transition': 0,
+    'eq.hpf': 130, 'eq.lowGain': 2.5, 'eq.lowFreq': 250, 'eq.midGain': -1.5, 'eq.midFreq': 1400, 'eq.midQ': 1.0,
+    'eq.highGain': 5, 'eq.highFreq': 10000,
+    'deess.amount': 40, 'deess.freq': 6500,
+    'comp.threshold': -18, 'comp.ratio': 2, 'comp.attack': 15, 'comp.release': 160, 'comp.makeup': 2,
+    'sat.on': true, 'sat.drive': 12, 'sat.mix': 35, 'sat.character': 'tape',
+    'double.on': true, 'double.mix': 35, 'double.detune': 8, 'double.delay': 20, 'double.width': 100,
+    'reverb.on': true, 'reverb.mix': 6, 'reverb.decay': 1.6, 'reverb.predelay': 25, 'reverb.tone': 8500,
+    'global.width': 125,
+  }, {
+    natural: { 'autotune.retune': 24, 'autotune.humanize': 80, 'comp.ratio': 1.5, 'comp.threshold': -16, 'double.mix': 22, 'global.width': 112 },
+    aggressive: { 'autotune.retune': 5, 'autotune.humanize': 45, 'comp.ratio': 3, 'comp.threshold': -22, 'double.mix': 45, 'reverb.mix': 10, 'sat.drive': 18 },
+  });
+
+  add({
+    id: 'westwood-punch', name: 'Westwood Punch', category: 'Westwood', version: 1,
+    artist: WESTWOOD_ARTIST,
+    identity: 'The focused reading of "JUST TOUCHED DOWN": narrow and centred, lean low end, firm fast compression, dry.',
+    useCase: 'Energetic, up-front melodic rap that has to hit through a loud beat.',
+    description: 'Auto-Tune 12 ms, 60 % humanize; HPF 150 Hz, -4 dB below 250 Hz, +4 dB air; fast 3.5:1 compression; tape; only a 10 % narrow double at 100 % width; minimal reverb.',
+    references: WESTWOOD_COMMON_REFS.concat([
+      { text: 'JUST TOUCHED DOWN is the narrowest vocal of the set: side/mid -14.5 dB (set median -10.3), L/R correlation 0.93; width fit = 10 % doubler at normal width.', label: 'M' },
+      { text: 'Match vs baseline proposed the strongest low cut of the set (-9 dB shelf at 250 Hz on 4 of 7 baseline vocals) and 3.3:1 compression.', label: 'M' },
+      { text: 'Highest sibilance peaks of the set (95th percentile +6.8 dB) with a quiet vocal-to-beat balance (-5.6 LU).', label: 'M' },
+      { text: 'Most reliable key estimate of the set (B minor, 71 % confidence) — but with the ~48-cent grid offset the semitone name is ambiguous.', label: 'M' },
+      { text: 'Released as a single in July 2024 (Apple Music), earlier than the Glamour/Luxury songs.', label: 'D' },
+    ]),
+    recommendedInput: 'Loud, energetic delivery; keep the mic close.',
+    mixNotes: 'Pair with the Core preset on ad-libs for contrast.',
+    limitations: WESTWOOD_LIMITS,
+    suggestedScale: 'Your beat\'s key.',
+  }, {
+    'autotune.on': true, 'autotune.retune': 12, 'autotune.humanize': 60, 'autotune.transition': 0,
+    'eq.hpf': 150, 'eq.lowGain': -4, 'eq.lowFreq': 250, 'eq.midGain': 0, 'eq.midFreq': 1400, 'eq.midQ': 1.0,
+    'eq.highGain': 4, 'eq.highFreq': 10000,
+    'deess.amount': 35, 'deess.freq': 7000,
+    'comp.threshold': -26, 'comp.ratio': 3.5, 'comp.attack': 5, 'comp.release': 100, 'comp.makeup': 3.5,
+    'sat.on': true, 'sat.drive': 14, 'sat.mix': 35, 'sat.character': 'tape',
+    'double.on': true, 'double.mix': 10, 'double.detune': 6, 'double.delay': 16, 'double.width': 60,
+    'reverb.on': true, 'reverb.mix': 3, 'reverb.decay': 1.2, 'reverb.predelay': 20, 'reverb.tone': 8000,
+    'global.width': 100,
+  }, {
+    natural: { 'autotune.retune': 22, 'autotune.humanize': 70, 'comp.ratio': 2.5, 'comp.threshold': -22, 'comp.attack': 10, 'sat.drive': 8 },
+    aggressive: { 'autotune.retune': 5, 'autotune.humanize': 35, 'comp.ratio': 5, 'comp.threshold': -29, 'comp.attack': 3, 'sat.drive': 22, 'eq.lowGain': -5 },
+  });
+
   /**
    * Output trim (dB) per preset and variant — CALIBRATED, not hand-guessed.
    * Generated by rendering two test vocals, normalised to -20 LUFS, through the JS chain:
@@ -640,7 +817,12 @@
     'lofi-texture': { natural: 6, medium: 6.5, aggressive: 7.5 },
     'slayr-rage': { natural: 4.5, medium: 5, aggressive: 7.5 },
     'prettifun-plugg': { natural: 4, medium: 4, aggressive: 4 },
-    'westwood-emo': { natural: 4, medium: 3.5, aggressive: 6.5 },
+    'westwood-emo': { natural: 2.5, medium: 5, aggressive: 7.5 },
+    'westwood-rhythmic-dark': { natural: 1.5, medium: 4, aggressive: 7.5 },
+    'westwood-polished-melody': { natural: 2, medium: 4.5, aggressive: 7.5 },
+    'westwood-wide-ambient': { natural: 3, medium: 5.5, aggressive: 7.5 },
+    'westwood-emotional': { natural: -0.5, medium: 0.5, aggressive: 3.5 },
+    'westwood-punch': { natural: 1.5, medium: 5.5, aggressive: 8.5 },
     'chipmunk-lead': { natural: 4.5, medium: 4.5, aggressive: 4.5 },
     'drill-rage': { natural: 5, medium: 5, aggressive: 8 },
     'plugg-bells': { natural: 4, medium: 3.5, aggressive: 3.5 },
@@ -682,7 +864,11 @@
     } else out.variant = 'medium';
     return out;
   }
-  const getByName = (name) => { const p = LIST.find((x) => x.name.toLowerCase() === String(name).toLowerCase()); return p ? get(p.id) : null; };
+  const getByName = (name) => {
+    const n = String(name).toLowerCase();
+    const p = LIST.find((x) => x.name.toLowerCase() === n) || LIST.find((x) => (x.aliases || []).some((a) => a.toLowerCase() === n));
+    return p ? get(p.id) : null;
+  };
   const list = (category) => LIST.filter((p) => !category || p.category === category).map((p) => get(p.id));
   const categories = () => Array.from(new Set(LIST.map((p) => p.category)));
   /** Search name, category, identity, use case, description and artist. */

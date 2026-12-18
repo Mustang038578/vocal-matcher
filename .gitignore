@@ -3,3 +3,5 @@ JUCE/
 dist/
 *.wav
 .DS_Store
+prototype/.westwood-work/
+*.m4a

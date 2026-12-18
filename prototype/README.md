@@ -3,7 +3,7 @@
 Open `index.html` in Chrome/Edge (works from `file://`, no build step, no dependencies).
 
 1. **Load** a reference vocal and your vocal (WAV/MP3/FLAC…). The spectra and RMS / Crest / LUFS stats are real measurements.
-2. Pick a **preset** (21 presets: 6 Factory + 15 Underground) and set **Key/Scale** for your song.
+2. Pick a **preset** (26 presets: 6 Factory + 14 Underground + 6 **Westwood**) and set **Key/Scale** for your song.
 3. Press **MATCH**. Match renders your vocal through the real JS chain, refines EQ / de-esser / compressor / reverb / output, and reports
    a measured **Match Quality %** (hover the MATCH button, or read the screen-reader announcement).
 4. **Ctrl/Cmd+Z** undo, **Ctrl/Cmd+Shift+Z** redo. Everything is saved in the browser and restored on refresh.
@@ -20,6 +20,7 @@ Full list: [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md).
 |---|---|
 | [`docs/V2-PLAN.md`](docs/V2-PLAN.md) | Audit of the received prototype + development plan |
 | [`docs/RESEARCH-NOTES.md`](docs/RESEARCH-NOTES.md) | Artist/genre research with confidence labels and sources |
+| [`docs/WESTWOOD-RESEARCH.md`](docs/WESTWOOD-RESEARCH.md) | Westwood collection: measured analysis of 8 reference songs (official previews), per-song findings, preset mapping, validation |
 | [`docs/PRESETS.md`](docs/PRESETS.md) | Every preset: identity, references, use, chain, all values (3 variants), input/mix notes, limitations |
 | [`docs/PARAMETERS.md`](docs/PARAMETERS.md) | All 75 parameters (range, default, UI binding, rendered or not) |
 | [`docs/STATE-ARCHITECTURE.md`](docs/STATE-ARCHITECTURE.md) | Store, presets, locks, undo, snapshots, persistence, public `VM.app` API |
