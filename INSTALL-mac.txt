@@ -1,0 +1,38 @@
+VOCAL MATCHER - INSTALL ON macOS (Apple Silicon or Intel, macOS 11 or newer)
+===========================================================================
+
+This folder contains:
+  Vocal Matcher.vst3       -> VST3 plugin (Ableton Live, FL Studio, Cubase, Studio One, Reaper, Bitwig ...)
+  Vocal Matcher.component  -> Audio Unit plugin (Logic Pro, GarageBand, also Live/Reaper/Studio One)
+  Vocal Matcher.app        -> standalone app (optional, for trying it without a DAW)
+
+1. Copy the plugins (Finder: Go > Go to Folder..., paste the path):
+     Vocal Matcher.vst3       ->  ~/Library/Audio/Plug-Ins/VST3/
+     Vocal Matcher.component  ->  ~/Library/Audio/Plug-Ins/Components/
+
+2. The plugins are not notarized by Apple, so macOS will block them until you clear the
+   download flag. Open Terminal and run these two lines:
+
+     xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/"Vocal Matcher.vst3"
+     xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/Components/"Vocal Matcher.component"
+
+3. Restart your DAW and rescan plugins.
+     Logic Pro: Logic Pro > Settings > Plug-in Manager > "Reset & Rescan Selection" if it shows as failed.
+     Ableton Live: Settings > Plug-ins > turn on "Use VST3 Plug-in System Folders" (and Audio Units) > Rescan.
+   It appears under manufacturer "VocalMatcher", name "Vocal Matcher".
+
+USING IT
+--------
+1. Put Vocal Matcher on your vocal track.
+2. "Load Reference..."  -> pick a vocal you want to sound like (an a-cappella / isolated vocal works best;
+   WAV, AIFF, FLAC, MP3, M4A; 10 s or more with some pauses between phrases).
+3. Your vocal: either "Load My Vocal..." (your dry vocal file) or press "Learn From Playback",
+   play 20+ seconds of your vocal track, then press "Stop Learning".
+4. Press MATCH. It sets the EQ, de-esser, compressor, reverb and output level, testing the
+   settings on your vocal several times to get as close to the reference as it can (takes a few seconds).
+5. Use "Amount" to blend the match, or adjust any knob. Save it as a preset in your DAW - the
+   match and the analysis are stored with the plugin state/project.
+
+Notes: put pitch correction BEFORE Vocal Matcher. If the reference is a full mix (vocal plus
+instruments), isolate the vocal first (e.g. with a stem-separation tool) or the match will copy the
+instruments' tone too.

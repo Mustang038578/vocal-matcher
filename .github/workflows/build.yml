@@ -1,0 +1,104 @@
+name: Build plugins
+
+on:
+  push:
+    branches: [ "**" ]
+    tags: [ "v*" ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write   # needed only to attach zips to a GitHub Release when you push a v* tag
+
+jobs:
+  macos:
+    name: macOS (Apple Silicon + Intel, VST3 + AU)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure (universal binary, macOS 11+)
+        run: >
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+          -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+
+      - name: Build VST3, AU, Standalone and test tool
+        run: >
+          cmake --build build --config Release --parallel 4
+          --target VocalMatcher_VST3 VocalMatcher_AU VocalMatcher_Standalone VocalMatchTest
+
+      - name: Sign (ad-hoc) and check architectures
+        run: |
+          A="build/VocalMatcher_artefacts/Release"
+          for b in "$A/VST3/Vocal Matcher.vst3" "$A/AU/Vocal Matcher.component" "$A/Standalone/Vocal Matcher.app"; do
+            codesign --force --deep --sign - "$b"
+            codesign --verify --deep --strict "$b"
+          done
+          lipo -info "$A/VST3/Vocal Matcher.vst3/Contents/MacOS/Vocal Matcher"
+          lipo -info "$A/AU/Vocal Matcher.component/Contents/MacOS/Vocal Matcher"
+
+      - name: Matching test on the bundled test vocals
+        run: |
+          T=build/VocalMatchTest_artefacts/Release/VocalMatchTest
+          cd test-audio
+          ../$T match reference.flac my_vocal.flac out_ref.wav
+          ../$T match reference_samevoice.flac my_vocal.flac out_same.wav
+
+      - name: Package
+        run: |
+          A="build/VocalMatcher_artefacts/Release"
+          mkdir -p dist/VocalMatcher-macOS
+          cp -R "$A/VST3/Vocal Matcher.vst3" "$A/AU/Vocal Matcher.component" "$A/Standalone/Vocal Matcher.app" dist/VocalMatcher-macOS/
+          cp INSTALL-mac.txt dist/VocalMatcher-macOS/
+          cd dist && ditto -c -k --keepParent VocalMatcher-macOS VocalMatcher-macOS.zip
+
+      - name: Upload build
+        uses: actions/upload-artifact@v4
+        with:
+          name: VocalMatcher-macOS
+          path: dist/VocalMatcher-macOS.zip
+
+      - name: Validate AU with Apple's auval
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R "build/VocalMatcher_artefacts/Release/AU/Vocal Matcher.component" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          sleep 2
+          auval -v aufx Vmtc Vmch
+
+      - name: Validate VST3 with pluginval
+        run: |
+          curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
+          unzip -q pluginval.zip
+          ./pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --validate-in-process \
+            --validate "build/VocalMatcher_artefacts/Release/VST3/Vocal Matcher.vst3"
+
+      - name: Attach to GitHub Release (only for v* tags)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${GITHUB_REF_NAME}" dist/VocalMatcher-macOS.zip --title "Vocal Matcher ${GITHUB_REF_NAME}" --generate-notes || gh release upload "${GITHUB_REF_NAME}" dist/VocalMatcher-macOS.zip --clobber
+
+  linux:
+    name: Linux (VST3 + test)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev \
+            libxext-dev libxi-dev libfreetype-dev libfontconfig1-dev libgl1-mesa-dev
+      - name: Build
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 4 --target VocalMatcher_VST3 VocalMatchTest
+      - name: Matching test
+        run: |
+          cd test-audio
+          ../build/VocalMatchTest_artefacts/Release/VocalMatchTest match reference.flac my_vocal.flac out.wav
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VocalMatcher-Linux-VST3
+          path: build/VocalMatcher_artefacts/Release/VST3
