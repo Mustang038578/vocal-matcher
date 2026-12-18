@@ -6,3 +6,4 @@ dist/
 prototype/.westwood-work/
 *.m4a
 build-core/
+build-asan/

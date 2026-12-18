@@ -1,6 +1,6 @@
 # Vocal Matcher 2
 
-A complete vocal chain as a VST3 / AU / Standalone plug-in for macOS (Apple Silicon + Intel). Load a vocal you want to sound like, give it your vocal, press **MATCH**, and it sets every unlocked module so your vocal moves toward the reference. Or start from one of 26 presets (78 variants).
+A complete vocal chain as a VST3 / AU / Standalone plug-in for macOS (Apple Silicon + Intel) and a VST3 / Standalone plug-in for Windows (x64). Load a vocal you want to sound like, give it your vocal, press **MATCH**, and it sets every unlocked module so your vocal moves toward the reference. Or start from one of 26 presets (78 variants).
 
 ![Vocal Matcher after a match](docs/screenshot.png)
 
@@ -11,7 +11,14 @@ A complete vocal chain as a VST3 / AU / Standalone plug-in for macOS (Apple Sili
   - key and scale, including a 12-note custom scale
   - amount, retune, humanize, note transition, vibrato and vibrato rate
   - formant preserve
-- **Shifter:** real-time pitch (±12 st) and formant (±12 st) shift (TD-PSOLA), glide, auto-wobble, and 8-bit mode (bit depth, sample-rate reduction, character, mix).
+  - Correction is computed for each pulse of the voice as it is output, not from a detector reading taken earlier. At 0 ms retune, vibrato and drift are flattened onto the note.
+  - Note changes have a small hysteresis, so a voice sitting between two notes doesn't flutter between them.
+  - Note starts are re-detected inside the look-ahead, so the first syllable of a phrase is tuned too.
+- **Shifter:**
+  - Real-time pitch (±12 st) and formant (±12 st) shift (pitch-synchronous TD-PSOLA). Formants stay natural unless you move them.
+  - Level stays within about 1 dB over the whole range.
+  - With the engine on and nothing shifted, the output is identical to the input.
+  - Glide, auto-wobble, and 8-bit mode (bit depth, sample-rate reduction, character, mix).
 - **MATCH:**
   - Analyses both vocals: tone, brightness, sibilance, crest factor, dynamics, loudness and key.
   - Proposes settings, renders your vocal through the real chain, measures the result and refines it (4 passes).
@@ -46,16 +53,21 @@ All numbers come from this repository's test tools. The same tests run on every 
 | Test | Result |
 |---|---|
 | Parity with the browser prototype (78 preset renders + 9 module cases) | worst difference −70.5 dB relative to peak |
-| Auto-Tune, synthetic voice, 44.1 / 48 / 96 kHz | +40 ct input lands on the note within 0.5 ct; scale-aware; 50 % amount ≈ half correction |
-| Shifter, synthetic voice | +7 st and −12 st within 1 ct; formant +5 st moves the spectral centroid ×1.36 with < 0.3 ct pitch change |
-| Shifter, real vocal (`test-audio/my_vocal.flac`) | +7 st → 702 ct, +3 st → 303 ct, −5 st → −488 ct (median over voiced segments) |
-| Auto-Tune, real vocal (hard, chromatic) | median distance from the note grid 25.8 ct → 10.4 ct |
+| Auto-Tune, synthetic voice, 44.1 / 48 / 96 kHz | +40 ct input lands on the note within 0.5 ct; scale-aware; 50 % amount ≈ half correction; 60 ms retune audibly slower than 0 ms |
+| Auto-Tune, vibrato (±30 ct at 5.5 Hz plus drift), 0 ms retune | 90 % of 5 ms frames within 0.5 ct of the note (input: median 18 ct off) |
+| Auto-Tune, test vocal (`test-audio/my_vocal.flac`), hard, chromatic | median distance from the note 25 ct → 1.1 ct frame by frame (5 ms), 25.8 → 1.9 ct per 150 ms segment |
+| Engine on, nothing shifted | output = input delayed, difference −97 dB |
+| Shifter −12…+12 st, synthetic voice with vibrato | 90 % of frames within 2.1 ct; level within ±1.1 dB; formant +5 st moves the spectral centroid ×1.37 with < 0.3 ct pitch change |
+| Shifter, test vocal | +7 / +3 / −5 st: median error 1.2 / 1.4 / 2.0 ct per frame; 0 / 0.1 / 1.1 % of voiced frames missed |
+| Robustness | 22.05–192 kHz, silence / denormals / DC / full-scale square / noise, blocks of 0–4096 samples, re-prepare mid-stream, modules toggled every ~50 ms, pitch swept ±12 st: finite, under the ceiling, no truncated grains, no sample jumps beyond the input's |
+| Memory / undefined behaviour | the whole engine test suite and Match run clean under AddressSanitizer + UBSan |
 | Match, `reference.flac` vs `my_vocal.flac`, 100 % intensity | quality 13 → 42 in about 1.6 s |
 | Match, `reference_samevoice.flac` vs `my_vocal.flac`, 100 % | quality 23 → 56 |
 | Real-time safety | identical output at block sizes 1–2048; random automation of all parameters stays finite and under the ceiling; bypass = dry signal delayed by the latency |
-| CPU (every module on, stereo 48 kHz) | about 2.5 % of one core |
+| CPU (every module on, stereo 48 kHz) | about 2.5 % of one core; worst single block at 192 kHz about 25 % of real time |
 | Plug-in self-test (`VocalMatcherAppTests --selftest`) | 64 checks: presets, locks, undo, slots, user presets, state restore, bus layouts, bypass, Match through the processor |
-| pluginval (Linux VST3) | strictness 10: passed |
+| pluginval | strictness 10: passed (macOS, Windows and Linux VST3 on CI) |
+| auval (macOS AU) | passed on CI |
 
 **Limits:**
 - A match moves your vocal toward the reference's tone and dynamics. It cannot turn one voice into another, and the quality score reflects that: on the bundled test vocals, a different voice reaches 42 and the same voice reaches 56.
@@ -63,7 +75,27 @@ All numbers come from this repository's test tools. The same tests run on every 
 - The key estimate is a guess from the pitch histogram. Match only sets Key/Scale when the estimate is reliable and confident (and Auto-Tune is not locked); otherwise set them yourself.
 - The test vocals in `test-audio/` are synthetic. Results on your own recordings will differ.
 - Artist presets reflect described or measured traits, not the artists' real chains (see each preset's notes).
-- The Mac build is ad-hoc signed, not notarized, so you must clear the quarantine flag once (see install).
+- The Mac build is ad-hoc signed, not notarized, so you must clear the quarantine flag once (see install). The Windows build is not code-signed, so SmartScreen may warn about the standalone app.
+- The pitch engine follows one voice. Harmonies, chords or a reference track bleeding into the mic confuse it, as they do any monophonic tuner.
+- Consonants and breaths are passed through unshifted (that keeps them natural); only pitched sound is shifted and tuned.
+
+## Get the Windows plug-in
+
+1. Open the repository's **Actions** tab, then the latest **Build plugins** run on `main`.
+2. Download the **VocalMatcher-Windows** artifact.
+3. Follow `INSTALL-windows.txt` inside the zip. In short, copy `Vocal Matcher.vst3` to `C:\Program Files\Common Files\VST3\` and rescan in your DAW.
+
+The Windows job builds with Visual Studio 2022 and a static runtime, so no redistributable is needed. It then runs the same DSP tests, Match tests, plug-in self-test and pluginval as the Mac job.
+
+To build it yourself, install Visual Studio 2022 (with the "Desktop development with C++" workload) and CMake, then:
+
+```bash
+cmake -B build -G "Visual Studio 17 2022" -A x64
+```
+
+```bash
+cmake --build build --config Release --target VocalMatcher_VST3 VocalMatcher_Standalone
+```
 
 ## Get the Mac plug-ins
 
@@ -77,7 +109,7 @@ Each run does the following:
 - Runs every test above.
 - Validates the AU with Apple's `auval` and the VST3 with `pluginval`.
 
-Push a `v*` tag to get a GitHub Release with the zip attached:
+Push a `v*` tag to get a GitHub Release with the Mac and Windows zips attached:
 
 ```bash
 git tag v2.0.0
@@ -127,7 +159,7 @@ build/VocalMatcherAppTests_artefacts/Release/VocalMatcherAppTests --snapshot sho
 ```
 
 Notes:
-- On macOS the app-test binary is inside `VocalMatcherAppTests.app/Contents/MacOS/`.
+- On macOS the app-test binary is inside `VocalMatcherAppTests.app/Contents/MacOS/`. On Windows the binaries end in `.exe`.
 - On a headless Linux machine, run it under `xvfb-run -a`.
 - The self-test writes user presets under your user application-data folder, so point `HOME` at a scratch folder.
 
@@ -140,7 +172,7 @@ Notes:
 | `Source/core/` | Parameters, analysis and Match: ports of the prototype's `analysis.js` and `match.js` |
 | `Source/PluginProcessor.*` | Host parameters, undo, presets, slots, locks, sources, background match, state |
 | `Source/PluginEditor.*`, `Source/ui/` | Editor: theme and fonts, knobs and controls, panels |
-| `Tests/VocalMatcherTests.cpp` | DSP, parity, pitch, real-time, preset and CPU tests; `--match` on two files |
+| `Tests/VocalMatcherTests.cpp` | DSP, parity, pitch, real-time, robustness, preset and CPU tests; `--match` on two files; `--pitchreport [FILE]` prints detailed pitch-engine measurements |
 | `Tests/AppTests.cpp` | Plug-in self-test and editor snapshots |
 | `Resources/fonts/` | Inter and JetBrains Mono (SIL Open Font License, see `OFL-*.txt`) |
 | `test-audio/` | Synthetic test vocals |

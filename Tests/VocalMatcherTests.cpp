@@ -2,10 +2,11 @@
 //   --parity DIR        compare the engine against the prototype's JS renders (Tests/parity/js-render.js)
 //   --pitch             Auto-Tune / shifter / formant accuracy on synthetic voices
 //   --realtime          block-size invariance, automation stress (NaN/Inf), bypass, latency
+//   --stress            sample rates 22.05-192 kHz, hostile input, 0..4096 blocks, re-prepare, toggling, sweeps
 //   --presets           every preset x variant: finite output, peaks under the ceiling
 //   --bench             CPU cost with every module on
 //   --match REF IN [OUT.wav] [intensity]   one-click match between two audio files
-//   --vocal FILE        shifter / Auto-Tune accuracy on a real recorded vocal
+//   --vocal FILE        shifter / Auto-Tune accuracy on a vocal file (CI uses test-audio/my_vocal.flac)
 //   --pitchreport [FILE] detailed pitch-engine measurements (no pass/fail)
 //   --all DIR [VOCAL]   everything except --match
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -455,6 +456,150 @@ static void testRealtime()
 }
 
 // ---------------------------------------------------------------------------------------------
+// Robustness: sample rates, hostile input, odd block sizes, re-prepare, module toggling,
+// continuous pitch automation, worst-case block time.
+static std::vector<float> hostileInput (double fs, double seconds, unsigned seed)
+{
+    std::vector<float> x ((size_t) (fs * seconds));
+    std::mt19937 rng (seed);
+    std::normal_distribution<double> nd (0, 1);
+    const auto voice = synthVoice (fs, seconds, [] (double t) { return 140 * std::pow (2.0, (300 * std::sin (t * 1.3) + 40 * std::sin (t * 33)) / 1200.0); });
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        const double t = (double) i / fs;
+        const int seg = (int) (t / 0.25) % 8;
+        double v = 0;
+        switch (seg)
+        {
+            case 0: v = voice[i]; break;                                   // voice with wide vibrato
+            case 1: v = 0; break;                                          // digital silence
+            case 2: v = 1e-30 * nd (rng); break;                           // denormal-range noise
+            case 3: v = std::fmod (t * 97.0, 1.0) < 0.5 ? 1.0 : -1.0; break; // full-scale square
+            case 4: v = 0.7; break;                                        // DC
+            case 5: v = nd (rng) * 0.5; break;                             // loud noise
+            case 6: v = voice[i] * 3.0; break;                             // clipped-level voice
+            default: v = std::sin (2 * kPi * 1000 * t) * 0.9 + voice[i]; break;
+        }
+        x[i] = (float) clampv (v, -1.0, 1.0);
+    }
+    return x;
+}
+
+static void testStress()
+{
+    std::cout << "\n[robustness]\n";
+    ParamSet all = presetForTest (presetIndexById ("slayr-rage"), 2, false);
+    all[double_on] = 1; all[chorus_on] = 1; all[delay_on] = 1; all[reverb_on] = 1; all[shifter_on] = 1; all[shifter_bitMode] = 1;
+    all[autotune_on] = 1; all[shifter_pitch] = 5; all[shifter_formant] = 3; all[shifter_wobble] = 1;
+    for (double fs : { 22050.0, 32000.0, 44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0 })
+    {
+        const auto x = hostileInput (fs, 2.0, (unsigned) fs);
+        Engine e;
+        e.prepare (fs, 4096);
+        e.snapParams (all.data());
+        std::vector<float> l (x), r (x);
+        std::mt19937 rng (3);
+        bool finite = true;
+        double peak = 0, worstBlock = 0;
+        size_t pos = 0;
+        int blocks = 0;
+        while (pos < x.size())
+        {
+            const int n = (int) std::min<size_t> (rng() % 4 == 0 ? 0 : 1 + rng() % 4096, x.size() - pos);
+            float* ch[2] = { l.data() + pos, r.data() + pos };
+            const auto t0 = std::chrono::steady_clock::now();
+            e.process (ch, 2, n, all.data());
+            const double sec = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count();
+            if (n > 64) worstBlock = std::max (worstBlock, sec / (n / fs));
+            for (int i = 0; i < n; ++i)
+            {
+                finite = finite && std::isfinite (l[pos + (size_t) i]) && std::isfinite (r[pos + (size_t) i]);
+                peak = std::max (peak, (double) std::max (std::abs (l[pos + (size_t) i]), std::abs (r[pos + (size_t) i])));
+            }
+            pos += (size_t) n;
+            ++blocks;
+        }
+        const auto& st = e.pitch.stats;
+        const bool clean = st.leftCut == 0 && st.rightCut == 0 && st.resyncs == 0;
+        check (finite && peak <= 1.0 && clean && worstBlock < 1.0,
+               "@" + std::to_string ((int) fs) + " Hz, everything on, voice/silence/denormals/square/DC/noise, " + std::to_string (blocks)
+                   + " blocks of 0..4096: finite, peak " + std::to_string (linToDb (peak)) + " dBFS, worst block " + std::to_string (100 * worstBlock)
+                   + " % of real time, grains " + std::to_string (st.grains) + " (cuts " + std::to_string (st.leftCut + st.rightCut) + ", resyncs " + std::to_string (st.resyncs) + ")");
+    }
+    // re-prepare at another rate in the middle of a stream (hosts do this), mono processing
+    {
+        Engine e;
+        bool finite = true;
+        for (double fs : { 44100.0, 96000.0, 48000.0, 22050.0 })
+        {
+            e.prepare (fs, 512);
+            const auto x = hostileInput (fs, 0.6, 5);
+            std::vector<float> m (x);
+            for (size_t pos = 0; pos < m.size(); pos += 300)
+            {
+                float* ch[1] = { m.data() + pos };
+                e.process (ch, 1, (int) std::min<size_t> (300, m.size() - pos), all.data());
+            }
+            for (float v : m) finite = finite && std::isfinite (v);
+        }
+        check (finite, "re-prepare at 44.1 / 96 / 48 / 22.05 kHz mid-stream, mono: finite output");
+    }
+    // toggling Auto-Tune and the shifter on and off rapidly: no NaN, no step larger than the signal allows
+    {
+        const double fs = 48000;
+        const auto x = synthVoice (fs, 3.0, [] (double t) { return 180 * std::pow (2.0, 50 * std::sin (t * 6) / 1200.0); });
+        ParamSet q = defaultParams();
+        q[eq_on] = 0; q[deess_on] = 0; q[comp_on] = 0; q[sat_on] = 0; q[global_ceiling] = 0;
+        Engine e;
+        e.prepare (fs, 256);
+        e.snapParams (q.data());
+        std::vector<float> l (x), r (x);
+        double maxStepIn = 0, maxStepOut = 0;
+        for (size_t i = 1; i < x.size(); ++i) maxStepIn = std::max (maxStepIn, (double) std::abs (x[i] - x[i - 1]));
+        int k = 0;
+        for (size_t pos = 0; pos < x.size(); pos += 256, ++k)
+        {
+            q[autotune_on] = (float) ((k / 7) % 2);
+            q[shifter_on] = (float) ((k / 11) % 2);
+            q[shifter_pitch] = (float) ((k / 5) % 2 ? 7 : -5);
+            float* ch[2] = { l.data() + pos, r.data() + pos };
+            e.process (ch, 2, (int) std::min<size_t> (256, x.size() - pos), q.data());
+        }
+        for (size_t i = 1; i < l.size(); ++i) maxStepOut = std::max (maxStepOut, (double) std::abs (l[i] - l[i - 1]));
+        const auto& st = e.pitch.stats;
+        check (maxStepOut < 2.5 * maxStepIn && st.leftCut == 0 && st.rightCut == 0 && st.resyncs == 0,
+               "Auto-Tune / shifter toggled every 37-59 ms: largest sample step " + std::to_string (maxStepOut) + " (input " + std::to_string (maxStepIn)
+                   + "), engine starts " + std::to_string (st.starts));
+    }
+    // continuous pitch automation -12..+12 st and formant sweep: no jumps
+    {
+        const double fs = 48000;
+        const auto x = synthVoice (fs, 4.0, [] (double) { return 160.0; });
+        ParamSet q = defaultParams();
+        q[eq_on] = 0; q[deess_on] = 0; q[comp_on] = 0; q[sat_on] = 0; q[global_ceiling] = 0;
+        q[shifter_on] = 1;
+        Engine e;
+        e.prepare (fs, 128);
+        e.snapParams (q.data());
+        std::vector<float> l (x), r (x);
+        double maxStepIn = 0, maxStepOut = 0;
+        for (size_t i = 1; i < x.size(); ++i) maxStepIn = std::max (maxStepIn, (double) std::abs (x[i] - x[i - 1]));
+        for (size_t pos = 0; pos < x.size(); pos += 128)
+        {
+            const double t = (double) pos / fs;
+            q[shifter_pitch] = (float) (12 * std::sin (2 * kPi * t / 4.0));
+            q[shifter_formant] = (float) (6 * std::sin (2 * kPi * t / 1.7));
+            float* ch[2] = { l.data() + pos, r.data() + pos };
+            e.process (ch, 2, (int) std::min<size_t> (128, x.size() - pos), q.data());
+        }
+        for (size_t i = (size_t) fs / 10; i < l.size(); ++i) maxStepOut = std::max (maxStepOut, (double) std::abs (l[i] - l[i - 1]));
+        const auto& st = e.pitch.stats;
+        check (maxStepOut < 3.0 * maxStepIn && st.leftCut == 0 && st.rightCut == 0 && st.resyncs == 0,
+               "pitch swept -12..+12 st with formant -6..+6 st: largest sample step " + std::to_string (maxStepOut) + " (input " + std::to_string (maxStepIn) + "), no truncated grains");
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 static void testPresets()
 {
     std::cout << "\n[presets]\n";
@@ -501,7 +646,7 @@ static void bench()
 
 // ---------------------------------------------------------------------------------------------
 
-// Real recorded vocal (test-audio/my_vocal.flac): shifter accuracy and Auto-Tune effect, segment by segment.
+// Vocal file (test-audio/my_vocal.flac in CI): shifter accuracy and Auto-Tune effect, segment by segment.
 static std::vector<double> segmentShifts (const std::vector<float>& x, const std::vector<float>& y, double fs, int lat, bool gridDeviation)
 {
     std::vector<double> sh;
@@ -523,7 +668,7 @@ static std::vector<double> segmentShifts (const std::vector<float>& x, const std
 
 static void testRealVocal (const std::string& file)
 {
-    std::cout << "\n[real vocal: " << file << "]\n";
+    std::cout << "\n[test vocal: " << file << "]\n";
     AudioData d;
     if (! loadAudio (juce::File (file), d)) { check (false, "read " + file); return; }
     const double fs = d.sampleRate;
@@ -541,7 +686,7 @@ static void testRealVocal (const std::string& file)
         const bool clean = statsClean();
         const auto sh = segmentShifts (x, y, fs, lat, false);
         const double med = sh.empty() ? 1e9 : sh[sh.size() / 2];
-        check (std::abs (med - st * 100) < 15, "shifter " + std::to_string ((int) st) + " st on a real vocal: median " + std::to_string (med)
+        check (std::abs (med - st * 100) < 15, "shifter " + std::to_string ((int) st) + " st on the test vocal: median " + std::to_string (med)
                                                    + " ct over " + std::to_string (sh.size()) + " voiced segments");
         const auto err = shiftErrors (x, y, fs, lat, st);
         check (pct (err, 0.5) < 4 && fracAbove (err, 50) < 0.03 && clean,
@@ -562,7 +707,7 @@ static void testRealVocal (const std::string& file)
     p[autotune_on] = 1; p[autotune_retune] = 0; p[autotune_humanize] = 0; p[autotune_scale] = 2;
     const auto tuned = segmentShifts (x, runEngine (x, fs, p), fs, lat, true);
     const double a = dry.empty() ? 0 : dry[dry.size() / 2], b = tuned.empty() ? 1e9 : tuned[tuned.size() / 2];
-    check (b < 0.6 * a, "Auto-Tune (hard, chromatic) on a real vocal: median distance from the note grid " + std::to_string (a) + " -> " + std::to_string (b) + " ct");
+    check (b < 0.6 * a, "Auto-Tune (hard, chromatic) on the test vocal: median distance from the note grid " + std::to_string (a) + " -> " + std::to_string (b) + " ct");
 }
 
 
@@ -660,7 +805,7 @@ static void pitchReport (const std::string& file)
     if (! file.empty() && loadAudio (juce::File (file), d))
     {
         fs = d.sampleRate;
-        inputs.push_back ({ "real vocal", std::vector<float> (d.channels[0].begin(), d.channels[0].begin() + (long) std::min (d.length(), (size_t) (30 * fs))) });
+        inputs.push_back ({ "test vocal", std::vector<float> (d.channels[0].begin(), d.channels[0].begin() + (long) std::min (d.length(), (size_t) (30 * fs))) });
     }
     // synthetic: 196 Hz +- 60 ct vibrato at 5.5 Hz, slow drift, glide between notes
     inputs.push_back ({ "synthetic vibrato", synthVoice (fs, 4.0, [] (double t) { return 196.0 * std::pow (2.0, (30 * std::sin (2 * kPi * 5.5 * t) + 12 * std::sin (2 * kPi * 0.3 * t)) / 1200.0); }) });
@@ -777,11 +922,12 @@ int main (int argc, char** argv)
     if (a[0] == "--realtime") testRealtime();
     if (a[0] == "--presets") testPresets();
     if (a[0] == "--bench") bench();
+    if (a[0] == "--stress") testStress();
     if (a[0] == "--vocal" && a.size() > 1) testRealVocal (a[1]);
     if (a[0] == "--pitchreport") { pitchReport (a.size() > 1 ? a[1] : ""); return 0; }
     if (a[0] == "--all" && a.size() > 1)
     {
-        testParity (a[1]); testPitch(); testRealtime(); testPresets(); bench();
+        testParity (a[1]); testPitch(); testRealtime(); testStress(); testPresets(); bench();
         if (a.size() > 2) testRealVocal (a[2]);
     }
     std::cout << "\n" << (failures == 0 ? "ALL TESTS PASSED" : std::to_string (failures) + " TEST(S) FAILED") << "\n";
