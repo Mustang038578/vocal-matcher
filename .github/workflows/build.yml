@@ -99,7 +99,7 @@ jobs:
 
       - name: Validate VST3 with pluginval (strictness 10)
         run: |
-          curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
+          curl -sSL --retry 6 --retry-all-errors --retry-delay 10 -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
           unzip -q pluginval.zip
           HOME="$RUNNER_TEMP/home" ./pluginval.app/Contents/MacOS/pluginval --strictness-level 10 --validate-in-process --timeout-ms 600000 \
             --validate "build/VocalMatcher_artefacts/Release/VST3/Vocal Matcher.vst3"
@@ -158,7 +158,7 @@ jobs:
 
       - name: Validate VST3 with pluginval (strictness 10)
         run: |
-          curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip
+          curl -sSL --retry 6 --retry-all-errors --retry-delay 10 -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip
           7z x -y pluginval.zip > /dev/null
           APPDATA="$(cygpath -w "$RUNNER_TEMP/appdata")" ./pluginval.exe --strictness-level 10 --validate-in-process --timeout-ms 600000 \
             --validate "build/VocalMatcher_artefacts/Release/VST3/Vocal Matcher.vst3"
