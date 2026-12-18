@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(VocalMatcher VERSION 2.0.0)
+project(VocalMatcher VERSION 2.1.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -57,7 +57,7 @@ else()
 endif()
 
 juce_add_plugin(VocalMatcher
-    VERSION 2.0.0
+    VERSION 2.1.0
     COMPANY_NAME "VocalMatcher"
     BUNDLE_ID "com.vocalmatcher.plugin"
     PLUGIN_MANUFACTURER_CODE Vmch
@@ -134,8 +134,8 @@ if(VM_BUILD_APPTESTS)
         Source/ui/Panels.cpp)
     target_compile_definitions(VocalMatcherAppTests PRIVATE ${VM_DEFINES}
         JUCE_APPLICATION_NAME_STRING="VocalMatcherAppTests"
-        JUCE_APPLICATION_VERSION_STRING="2.0.0"
-        JucePlugin_VersionString="2.0.0"
+        JUCE_APPLICATION_VERSION_STRING="2.1.0"
+        JucePlugin_VersionString="2.1.0"
         JucePlugin_Name="Vocal Matcher")
     target_link_libraries(VocalMatcherAppTests
         PRIVATE

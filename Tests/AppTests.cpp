@@ -24,7 +24,7 @@ class Runner : public juce::JUCEApplication, private juce::Timer
 {
 public:
     const juce::String getApplicationName() override { return "VocalMatcherAppTests"; }
-    const juce::String getApplicationVersion() override { return "2.0.0"; }
+    const juce::String getApplicationVersion() override { return "2.1.0"; }
     bool moreThanOneInstanceAllowed() override { return true; }
     void anotherInstanceStarted (const juce::String&) override {}
     void systemRequestedQuit() override { quit(); }

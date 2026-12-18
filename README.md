@@ -112,11 +112,11 @@ Each run does the following:
 Push a `v*` tag to get a GitHub Release with the Mac and Windows zips attached:
 
 ```bash
-git tag v2.0.0
+git tag v2.1.0
 ```
 
 ```bash
-git push origin v2.0.0
+git push origin v2.1.0
 ```
 
 ### Option B: build on your own Mac
