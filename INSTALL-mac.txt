@@ -52,6 +52,6 @@ GOOD TO KNOW
 - Gear menu: save / save as / delete / import / export user presets, show the preset folder,
   lock/unlock all, window size. User presets are stored in
   ~/Library/VocalMatcher/Presets (as .vmpreset files, compatible with the browser prototype).
-- The power button bypasses everything; the latency (30 ms, compensated by your DAW) stays the same.
+- The power button bypasses everything; the latency (about 31 ms, compensated by your DAW) stays the same.
 - Everything - settings, loaded vocals' analysis, last match, slots, locks - is saved with your project.
   If a vocal file has moved, load it again before pressing Match.

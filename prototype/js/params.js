@@ -115,6 +115,24 @@
   add({ id: 'eq.highGain', module: 'eq', label: 'High',       type: 'float', min: -12, max: 12, default: 0, unit: 'dB', format: fmt.db, ui: 'drawer' });
   add({ id: 'eq.highFreq', module: 'eq', label: 'High Freq',  type: 'float', min: 3000, max: 16000, default: 9000, unit: 'Hz', format: fmt.hz, help: 'High shelf corner.' });
   add({ id: 'eq.lpf',      module: 'eq', label: 'High Cut',   type: 'float', min: 2000, max: 20000, default: 20000, unit: 'Hz', format: fmt.hz, help: 'Low-pass filter; 20 kHz = off. Used by lo-fi / phonk band-limiting.' });
+  // Extra bells (C++ engine only; 0 dB = bypassed, so the prototype chain is unchanged).
+  add({ id: 'eq.lmGain',   module: 'eq', label: 'Low-Mid',    type: 'float', min: -12, max: 12, default: 0, unit: 'dB', format: fmt.db,
+        help: 'Bell for mud / boxiness (typically 200-500 Hz). Used by Auto Mix.' });
+  add({ id: 'eq.lmFreq',   module: 'eq', label: 'LM Freq',    type: 'float', min: 120, max: 1000, default: 300, unit: 'Hz', format: fmt.hz });
+  add({ id: 'eq.lmQ',      module: 'eq', label: 'LM Q',       type: 'float', min: 0.3, max: 6, default: 1.2, format: fmt.q });
+  add({ id: 'eq.hmGain',   module: 'eq', label: 'Harsh',      type: 'float', min: -12, max: 12, default: 0, unit: 'dB', format: fmt.db,
+        help: 'Narrow bell for harshness / resonances (typically 2-6 kHz). Used by Auto Mix.' });
+  add({ id: 'eq.hmFreq',   module: 'eq', label: 'Harsh Freq', type: 'float', min: 1500, max: 10000, default: 3500, unit: 'Hz', format: fmt.hz });
+  add({ id: 'eq.hmQ',      module: 'eq', label: 'Harsh Q',    type: 'float', min: 0.3, max: 6, default: 2, format: fmt.q });
+
+  // ---- Noise gate / expander (C++ engine only; first in the chain after pitch). Shown in the Comp drawer. ----
+  add({ id: 'gate.on',        module: 'comp', label: 'Gate On',      type: 'bool', default: false, format: fmt.onoff });
+  add({ id: 'gate.threshold', module: 'comp', label: 'Gate Thresh',  type: 'float', min: -80, max: -20, default: -55, unit: 'dB', format: fmt.db0,
+        help: 'The gate opens above this level and closes 4 dB below it (after a 30 ms hold).' });
+  add({ id: 'gate.range',     module: 'comp', label: 'Gate Range',   type: 'float', min: 0, max: 40, default: 12, unit: 'dB', format: fmt.db0,
+        help: 'How far a closed gate turns the signal down. Small values = gentle expander, 40 dB = hard gate.' });
+  add({ id: 'gate.release',   module: 'comp', label: 'Gate Release', type: 'float', min: 20, max: 1000, default: 150, unit: 'ms', format: fmt.ms,
+        help: 'Time the closing gate takes to fall by the full range.' });
 
   // ---- De-esser ----
   add({ id: 'deess.on',     module: 'deess', label: 'De-ess On', type: 'bool', default: true, ui: 'toggle' });

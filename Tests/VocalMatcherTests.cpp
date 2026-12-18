@@ -3,6 +3,7 @@
 //   --pitch             Auto-Tune / shifter / formant accuracy on synthetic voices
 //   --realtime          block-size invariance, automation stress (NaN/Inf), bypass, latency
 //   --stress            sample rates 22.05-192 kHz, hostile input, 0..4096 blocks, re-prepare, toggling, sweeps
+//   --modules           saturator oversampling (aliasing), extra EQ bells, noise gate
 //   --presets           every preset x variant: finite output, peaks under the ceiling
 //   --bench             CPU cost with every module on
 //   --match REF IN [OUT.wav] [intensity]   one-click match between two audio files
@@ -94,7 +95,7 @@ static void testParity (const std::string& dir)
             extra = true;
         }
         if (! extra) ++presetCases;
-        const AudioData out = renderOffline (in, p);
+        const AudioData out = renderOffline (in, p, nullptr, nullptr, true);
         double maxDiff = 0, peak = 0;
         if (std::getenv ("VM_PARITY_DEBUG"))
             for (size_t i = 0; i < input.size(); ++i)
@@ -375,6 +376,7 @@ static void testRealtime()
     ParamSet p = presetForTest (presetIndexById ("slayr-rage"), 1, false);
     p[double_on] = 1; p[double_mix] = 40; p[chorus_on] = 1; p[chorus_mix] = 30; p[delay_on] = 1; p[delay_mix] = 20;
     p[reverb_on] = 1; p[reverb_mix] = 20; p[shifter_on] = 1; p[shifter_bitMode] = 1; p[shifter_bitMix] = 30; p[autotune_on] = 1;
+    p[gate_on] = 1; p[gate_threshold] = -50; p[eq_lmGain] = -3; p[eq_hmGain] = -2; p[sat_on] = 1; p[sat_drive] = 40;
 
     const auto ref = runEngine (x, fs, p, 512);
     bool same = true;
@@ -491,6 +493,7 @@ static void testStress()
     ParamSet all = presetForTest (presetIndexById ("slayr-rage"), 2, false);
     all[double_on] = 1; all[chorus_on] = 1; all[delay_on] = 1; all[reverb_on] = 1; all[shifter_on] = 1; all[shifter_bitMode] = 1;
     all[autotune_on] = 1; all[shifter_pitch] = 5; all[shifter_formant] = 3; all[shifter_wobble] = 1;
+    all[gate_on] = 1; all[eq_lmGain] = -4; all[eq_hmGain] = -3; all[sat_on] = 1; all[sat_drive] = 60;
     for (double fs : { 22050.0, 32000.0, 44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0 })
     {
         const auto x = hostileInput (fs, 2.0, (unsigned) fs);
@@ -600,6 +603,210 @@ static void testStress()
 }
 
 // ---------------------------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------------------------
+// C++-only modules: oversampled saturator, extra EQ bells, noise gate.
+static ParamSet allModulesOff()
+{
+    ParamSet p = defaultParams();
+    for (int id : { autotune_on, shifter_on, eq_on, deess_on, comp_on, sat_on, double_on, chorus_on, delay_on, reverb_on, gate_on }) p[(size_t) id] = 0;
+    return p;
+}
+
+static std::vector<float> renderMono (const std::vector<float>& x, double fs, const ParamSet& p, bool compat, int* latOut = nullptr)
+{
+    Engine e;
+    e.setPrototypeCompat (compat);
+    e.prepare (fs, 512);
+    e.snapParams (p.data());
+    if (latOut) *latOut = e.getLatencySamples();
+    std::vector<float> l (x), r (x);
+    for (size_t pos = 0; pos < x.size(); pos += 512)
+    {
+        const int n = (int) std::min ((size_t) 512, x.size() - pos);
+        float* ch[2] = { l.data() + pos, r.data() + pos };
+        e.process (ch, 2, n, p.data());
+    }
+    return l;
+}
+
+/** Hann-windowed single-bin DFT magnitude (linear) of y[start, start + len) at frequency f. */
+static double binMag (const std::vector<float>& y, size_t start, size_t len, double fs, double f)
+{
+    double re = 0, im = 0;
+    for (size_t i = 0; i < len; ++i)
+    {
+        const double w = 0.5 - 0.5 * std::cos (2 * kPi * (double) i / (double) len);
+        const double ph = 2 * kPi * f * (double) i / fs;
+        re += w * y[start + i] * std::cos (ph);
+        im -= w * y[start + i] * std::sin (ph);
+    }
+    return std::sqrt (re * re + im * im) / (0.25 * (double) len);
+}
+
+static void testModules()
+{
+    std::cout << "\n[saturator oversampling, extra EQ bells, noise gate]\n";
+    const double fs = 48000;
+
+    // 1. aliasing: 7 kHz sine, heavy drive. Odd harmonics above Nyquist fold back to non-harmonic
+    //    frequencies; measure their summed level relative to the fundamental.
+    {
+        const double f = 7000;
+        std::vector<float> x ((size_t) fs * 2);
+        for (size_t i = 0; i < x.size(); ++i) x[i] = (float) (0.5 * std::sin (2 * kPi * f * (double) i / fs));
+        for (int ch : { 0, 2 })
+        {
+            ParamSet p = allModulesOff();
+            p[sat_on] = 1; p[sat_drive] = 100; p[sat_mix] = 100; p[sat_tone] = 0; p[sat_character] = (float) ch;
+            double res[2] {};
+            for (int compat = 0; compat < 2; ++compat)
+            {
+                const auto y = renderMono (x, fs, p, compat == 1);
+                const size_t st = (size_t) fs / 2, len = (size_t) fs;
+                const double fund = binMag (y, st, len, fs, f);
+                double alias = 0;
+                for (int k = 3; k <= 61; k += 2)
+                {
+                    double g = std::fmod (k * f, fs);
+                    if (g > fs / 2) g = fs - g;
+                    if (std::abs (g - f) < 1 || std::abs (g - 3 * f) < 1) continue; // folds onto a real harmonic
+                    const double m = binMag (y, st, len, fs, g);
+                    alias += m * m;
+                }
+                res[compat] = 10 * std::log10 (alias / (fund * fund) + 1e-30);
+            }
+            const char* name = ch == 0 ? "tape" : "hard";
+            std::cout << "    " << name << ": aliasing " << res[1] << " dB (no oversampling) -> " << res[0] << " dB (oversampled)\n";
+            check (res[0] < res[1] - 12, std::string ("saturator ") + name + " drive 100%: oversampling lowers aliasing by > 12 dB");
+        }
+    }
+
+    // 2. the saturator keeps the chain aligned: drive 0 = pure delay by the reported latency,
+    //    and switching it on / off does not shift timing
+    {
+        std::mt19937 rng (5);
+        std::normal_distribution<float> nd (0.0f, 0.1f);
+        std::vector<float> x ((size_t) fs);
+        for (auto& v : x) v = nd (rng);
+        ParamSet p = allModulesOff();
+        p[sat_on] = 1; p[sat_drive] = 0;
+        int lat = 0;
+        const auto y = renderMono (x, fs, p, false, &lat);
+        double err = 0;
+        for (size_t i = (size_t) lat; i < x.size(); ++i) err = std::max (err, (double) std::abs (y[i] - x[i - (size_t) lat]));
+        p[sat_on] = 0;
+        const auto y0 = renderMono (x, fs, p, false);
+        double err0 = 0;
+        for (size_t i = (size_t) lat; i < x.size(); ++i) err0 = std::max (err0, (double) std::abs (y0[i] - x[i - (size_t) lat]));
+        check (err < 1e-6 && err0 < 1e-6, "saturator on at drive 0 and off are both a pure delay of the reported latency (" + std::to_string (lat) + " samples)");
+    }
+
+    // 2b. toggling the saturator, gate and bells while a voice plays: no sample steps beyond the signal's own
+    {
+        const auto x = synthVoice (fs, 3.0, [] (double t) { return 190 + 20 * std::sin (t * 3); });
+        ParamSet q = allModulesOff();
+        q[sat_drive] = 60; q[sat_mix] = 70; q[gate_threshold] = -40; q[eq_on] = 1; q[eq_hpf] = 20; q[global_ceiling] = 0;
+        Engine e;
+        e.prepare (fs, 256);
+        e.snapParams (q.data());
+        std::vector<float> l (x), r (x);
+        double maxStepIn = 0, maxStepOut = 0;
+        for (size_t i = 1; i < x.size(); ++i) maxStepIn = std::max (maxStepIn, (double) std::abs (x[i] - x[i - 1]));
+        int k = 0;
+        for (size_t pos = 0; pos < x.size(); pos += 256, ++k)
+        {
+            q[sat_on] = (float) ((k / 7) % 2);
+            q[gate_on] = (float) ((k / 9) % 2);
+            q[eq_lmGain] = (k / 5) % 2 ? -8.0f : 0.0f;
+            q[eq_hmGain] = (k / 6) % 2 ? 6.0f : 0.0f;
+            float* ch[2] = { l.data() + pos, r.data() + pos };
+            e.process (ch, 2, (int) std::min<size_t> (256, x.size() - pos), q.data());
+        }
+        bool finite = true;
+        for (size_t i = 1; i < l.size(); ++i) { maxStepOut = std::max (maxStepOut, (double) std::abs (l[i] - l[i - 1])); finite = finite && std::isfinite (l[i]); }
+        check (finite && maxStepOut < 2.0 * maxStepIn, "saturator / gate / bells toggled every 27-48 ms: largest step " + std::to_string (maxStepOut)
+                                                          + " (input " + std::to_string (maxStepIn) + ")");
+    }
+
+    // 3. extra EQ bells: measured response of the engine equals the drawn curve (eqCurveDb)
+    {
+        std::vector<float> imp ((size_t) fs, 0.0f);
+        imp[0] = 0.25f;
+        ParamSet p = allModulesOff();
+        p[eq_on] = 1; p[eq_hpf] = 20; p[eq_lpf] = 20000;
+        p[eq_lmGain] = -6; p[eq_lmFreq] = 300; p[eq_lmQ] = 1.5;
+        p[eq_hmGain] = 4; p[eq_hmFreq] = 3500; p[eq_hmQ] = 3;
+        int lat = 0;
+        const auto y = renderMono (imp, fs, p, false, &lat);
+        const std::vector<double> fr { 100, 300, 1000, 3500, 8000 };
+        const auto want = eqCurveDb (p, fs, fr);
+        double worst = 0;
+        for (size_t k = 0; k < fr.size(); ++k)
+        {
+            double re = 0, im = 0;
+            for (size_t i = (size_t) lat; i < y.size(); ++i)
+            {
+                const double ph = 2 * kPi * fr[k] * (double) (i - (size_t) lat) / fs;
+                re += y[i] * std::cos (ph); im -= y[i] * std::sin (ph);
+            }
+            const double got = 20 * std::log10 (std::sqrt (re * re + im * im) / 0.25);
+            worst = std::max (worst, std::abs (got - want[k]));
+        }
+        check (std::abs (want[1] + 6) < 0.3 && std::abs (want[3] - 4) < 0.3 && worst < 0.05,
+               "low-mid -6 dB @ 300 Hz and harsh +4 dB @ 3.5 kHz: engine matches the curve within " + std::to_string (worst) + " dB");
+    }
+
+    // 4. noise gate: quiet noise is turned down by the range, the voice passes unchanged
+    {
+        std::mt19937 rng (9);
+        std::normal_distribution<float> nd (0.0f, 1.0f);
+        std::vector<float> x ((size_t) fs * 3, 0.0f);
+        const double noiseAmp = dbToLin (-70), toneAmp = dbToLin (-20);
+        for (size_t i = 0; i < x.size(); ++i)
+        {
+            const double t = (double) i / fs;
+            x[i] = (float) (noiseAmp * nd (rng) + (t >= 1.0 && t < 2.0 ? toneAmp * std::sin (2 * kPi * 220 * t) : 0.0));
+        }
+        ParamSet p = allModulesOff();
+        p[gate_on] = 1; p[gate_threshold] = -50; p[gate_range] = 30; p[gate_release] = 100;
+        int lat = 0;
+        const auto y = renderMono (x, fs, p, false, &lat);
+        auto rmsDb = [&] (const std::vector<float>& v, double t0, double t1, int off)
+        {
+            double s = 0; size_t n = 0;
+            for (size_t i = (size_t) (t0 * fs) + (size_t) off; i < (size_t) (t1 * fs) + (size_t) off && i < v.size(); ++i) { s += v[i] * v[i]; ++n; }
+            return 10 * std::log10 (s / (double) std::max<size_t> (1, n) + 1e-30);
+        };
+        const double noiseRed = rmsDb (x, 0.5, 0.95, 0) - rmsDb (y, 0.5, 0.95, lat);
+        const double toneDiff = rmsDb (y, 1.05, 1.95, lat) - rmsDb (x, 1.05, 1.95, 0);
+        const double tailRed = rmsDb (x, 2.4, 2.95, 0) - rmsDb (y, 2.4, 2.95, lat);
+        check (std::abs (noiseRed - 30) < 1.0 && std::abs (tailRed - 30) < 1.0,
+               "gate turns -70 dB noise down by its 30 dB range (" + std::to_string (noiseRed) + " / " + std::to_string (tailRed) + " dB)");
+        check (std::abs (toneDiff) < 0.1, "gate passes the -20 dB voice unchanged (" + std::to_string (toneDiff) + " dB)");
+        // clicks: content above 8 kHz (a 220 Hz tone has none; a hard gain step would put about
+        // half the tone amplitude there)
+        // half the tone amplitude there). Same tone bursts with 10 ms fades and no noise floor, so only the gate's own transients count.
+        std::vector<float> x2 (x.size());
+        for (size_t i = 0; i < x.size(); ++i)
+        {
+            const double t = (double) i / fs;
+            const double fade = t < 1.0 || t >= 2.0 ? 0.0 : std::min (1.0, std::min (t - 1.0, 2.0 - t) / 0.01); // 10 ms ramps: a click-free input
+            x2[i] = (float) (fade * toneAmp * std::sin (2 * kPi * 220 * t));
+        }
+        const auto y2 = renderMono (x2, fs, p, false);
+        Biquad hp = Biquad::make (BqType::hp, fs, 8000, 0, 0.707);
+        double hfPeak = 0;
+        for (size_t i = 0; i < y2.size(); ++i) { const double v = hp.tick (y2[i]); if (i > (size_t) (0.05 * fs)) hfPeak = std::max (hfPeak, std::abs (v)); }
+        Biquad hpx = Biquad::make (BqType::hp, fs, 8000, 0, 0.707);
+        double hfIn = 0;
+        for (size_t i = 0; i < x2.size(); ++i) hfIn = std::max (hfIn, std::abs (hpx.tick (x2[i])));
+        const double clickDb = linToDb (hfPeak / toneAmp), inDb = linToDb (hfIn / toneAmp);
+        check (clickDb < inDb + 1, "gate opens and closes without clicks (HF transients " + std::to_string (clickDb) + " dB re the voice, input "
+                                      + std::to_string (inDb) + " dB)");
+    }
+}
+
 static void testPresets()
 {
     std::cout << "\n[presets]\n";
@@ -634,8 +841,8 @@ static void bench()
     const double fs = 48000;
     auto x = synthVoice (fs, 10.0, [] (double t) { return 200 + 30 * std::sin (t * 2); });
     ParamSet p = presetForTest (presetIndexById ("slayr-rage"), 1, false);
-    for (int id : { autotune_on, shifter_on, shifter_bitMode, double_on, chorus_on, delay_on, reverb_on, eq_on, deess_on, comp_on, sat_on }) p[(size_t) id] = 1;
-    p[shifter_pitch] = 3;
+    for (int id : { autotune_on, shifter_on, shifter_bitMode, double_on, chorus_on, delay_on, reverb_on, eq_on, deess_on, comp_on, sat_on, gate_on }) p[(size_t) id] = 1;
+    p[shifter_pitch] = 3; p[sat_drive] = 50; p[eq_lmGain] = -3; p[eq_hmGain] = -2;
     const auto t0 = std::chrono::steady_clock::now();
     runEngine (x, fs, p, 256);
     const double sec = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count();
@@ -923,11 +1130,12 @@ int main (int argc, char** argv)
     if (a[0] == "--presets") testPresets();
     if (a[0] == "--bench") bench();
     if (a[0] == "--stress") testStress();
+    if (a[0] == "--modules") testModules();
     if (a[0] == "--vocal" && a.size() > 1) testRealVocal (a[1]);
     if (a[0] == "--pitchreport") { pitchReport (a.size() > 1 ? a[1] : ""); return 0; }
     if (a[0] == "--all" && a.size() > 1)
     {
-        testParity (a[1]); testPitch(); testRealtime(); testStress(); testPresets(); bench();
+        testParity (a[1]); testPitch(); testRealtime(); testStress(); testModules(); testPresets(); bench();
         if (a.size() > 2) testRealVocal (a[2]);
     }
     std::cout << "\n" << (failures == 0 ? "ALL TESTS PASSED" : std::to_string (failures) + " TEST(S) FAILED") << "\n";

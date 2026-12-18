@@ -95,6 +95,8 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     int getSpecIndex() const { return specIndex; }
+    /** 240 px, or 332 px for modules with two knob rows (EQ). */
+    int preferredHeight() const;
 
 private:
     VocalMatcherProcessor& proc;

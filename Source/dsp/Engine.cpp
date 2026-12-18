@@ -21,6 +21,18 @@ const int kScaleIntervals[10][13] = {
     { 0, 1, 4, 5, 7, 8, 11, -1 },              // arabic
     { -1 },                                    // custom (uses the mask)
 };
+
+double besselI0 (double x)
+{
+    double sum = 1, term = 1;
+    for (int k = 1; k < 50; ++k)
+    {
+        term *= (x / (2 * k)) * (x / (2 * k));
+        sum += term;
+        if (term < 1e-12 * sum) break;
+    }
+    return sum;
+}
 } // namespace
 
 /** Absolute pitch-class mask for key index + scale index (port of scales.js absoluteMask). */
@@ -71,6 +83,28 @@ void Engine::prepare (double sampleRate, int maxBlockSize)
     dsSlow = std::exp (-1.0 / (0.3 * fs));
     cDet = std::exp (-1.0 / (0.005 * fs));
     satDc = Biquad::make (BqType::hp, fs, 15, 0, 0.707);
+
+    // Saturator oversampling filter: Kaiser-windowed sinc at the 4x rate. Cut-off at the base-rate
+    // Nyquist, transition 0.42..0.58 fs, beta 8 (about 80 dB stop-band). DC gain normalised to 1.
+    {
+        const double fc = 0.5 / kOs, beta = 8.0, mid = (kOsTaps - 1) / 2.0;
+        double sum = 0;
+        for (int k = 0; k < kOsTaps; ++k)
+        {
+            const double t = k - mid;
+            const double sinc = t == 0 ? 2 * fc : std::sin (2 * kPi * fc * t) / (kPi * t);
+            const double r = t / mid;
+            osH[k] = sinc * besselI0 (beta * std::sqrt (std::max (0.0, 1 - r * r))) / besselI0 (beta);
+            sum += osH[k];
+        }
+        for (double& h : osH) h /= sum;
+    }
+    satDry.allocate (kOsLatency + 2);
+
+    gtDet = std::exp (-1.0 / (0.010 * fs));
+    gtAtk = std::exp (-1.0 / (0.001 * fs));
+    gtHoldLen = (int) std::lround (0.030 * fs);
+    gtSc = Biquad::make (BqType::hp, fs, 100, 0, 0.707);
     snapped = false;
     reset();
 }
@@ -78,7 +112,12 @@ void Engine::prepare (double sampleRate, int maxBlockSize)
 void Engine::reset()
 {
     pitch.reset();
-    eqHp.reset(); eqLs.reset(); eqPk.reset(); eqHs.reset(); eqLp.reset();
+    eqHp.reset(); eqLs.reset(); eqPk.reset(); eqHs.reset(); eqLp.reset(); eqLm.reset(); eqHm.reset();
+    gtSc.reset(); gtLvl = 0; gtG = 1; gtHold = 0; gtOpen = true;
+    std::fill (std::begin (osX), std::end (osX), 0.0);
+    std::fill (std::begin (osW), std::end (osW), 0.0);
+    osXi = osWi = 0;
+    satDry.clear();
     dsSc.reset(); dsHp.reset(); dsEnv = dsFull = 0; dsG = 1;
     cLvl = cGr = 0;
     satDc.reset(); satLs.reset(); satHs.reset();
@@ -108,6 +147,7 @@ void Engine::snapParams (const float* params)
     auto on = [&] (int id) { return params[id] > 0.5f ? 1.0 : 0.0; };
     modMix[mEq] = on (eq_on); modMix[mDeess] = on (deess_on); modMix[mComp] = on (comp_on); modMix[mSat] = on (sat_on);
     modMix[mBit] = on (shifter_on) * on (shifter_bitMode);
+    modMix[mGate] = on (gate_on);
     modMix[mDouble] = on (double_on); modMix[mChorus] = on (chorus_on); modMix[mDelay] = on (delay_on); modMix[mReverb] = on (reverb_on);
     bypassMix = on (global_bypass);
     snapped = true;
@@ -139,6 +179,8 @@ void Engine::updateCoefs()
     if (changed ({ eq_hpf }))   { eqHpOn = sm[eq_hpf] > 20; eqHp.setCoefs (BqType::hp, fs, sm[eq_hpf], 0, 0.707); }
     if (changed ({ eq_lowGain, eq_lowFreq })) eqLs.setCoefs (BqType::lowshelf, fs, sm[eq_lowFreq], sm[eq_lowGain], 0.707);
     if (changed ({ eq_midGain, eq_midFreq, eq_midQ })) eqPk.setCoefs (BqType::peak, fs, sm[eq_midFreq], sm[eq_midGain], sm[eq_midQ]);
+    if (changed ({ eq_lmGain, eq_lmFreq, eq_lmQ })) eqLm.setCoefs (BqType::peak, fs, sm[eq_lmFreq], sm[eq_lmGain], sm[eq_lmQ]);
+    if (changed ({ eq_hmGain, eq_hmFreq, eq_hmQ })) eqHm.setCoefs (BqType::peak, fs, sm[eq_hmFreq], sm[eq_hmGain], sm[eq_hmQ]);
     if (changed ({ eq_highGain, eq_highFreq })) eqHs.setCoefs (BqType::highshelf, fs, sm[eq_highFreq], sm[eq_highGain], 0.707);
     if (changed ({ eq_lpf }))   { eqLpOn = sm[eq_lpf] < 19999; eqLp.setCoefs (BqType::lp, fs, sm[eq_lpf], 0, 0.707); }
     if (changed ({ deess_freq, deess_width }))
@@ -171,7 +213,7 @@ void Engine::process (float* const* ch, int numCh, int n, const float* params, d
 {
     if (! snapped) snapParams (params);
     for (int i = 0; i < kNumParams; ++i) target[i] = params[i];
-    pkIn = pkOut = 0; grMaxComp = grMaxDs = grMaxLim = 0;
+    pkIn = pkOut = 0; grMaxComp = grMaxDs = grMaxLim = grMaxGate = 0;
     const double tempo = hostTempo > 0 ? clampv (hostTempo, 20.0, 400.0) : (double) target[global_tempo];
     for (int start = 0; start < n; start += kChunk)
     {
@@ -194,6 +236,41 @@ void Engine::process (float* const* ch, int numCh, int n, const float* params, d
     meters.compGrDb = grMaxComp;
     meters.deessGrDb = grMaxDs;
     meters.limiterGrDb = grMaxLim;
+    meters.gateGrDb = grMaxGate;
+}
+
+double Engine::satShape (double u) const
+{
+    // same curves as the prototype; the character is read from the smoothed parameter
+    const int c = (int) sm[sat_character];
+    if (c == 1) return std::tanh (u + 0.15 * u * u);
+    if (c == 2) return clampv (u, -1.0, 1.0);
+    return std::tanh (u);
+}
+
+double Engine::satOversampled (double u)
+{
+    // polyphase 4x up-sampling of the (pre-gained) input, shaping at 4x, decimation at phase 0.
+    // Total delay: (kOsTaps - 1) / kOs base-rate samples (= kOsLatency).
+    osX[osXi] = u;
+    constexpr int perPhase = (kOsTaps + kOs - 1) / kOs;
+    for (int ph = 0; ph < kOs; ++ph)
+    {
+        double acc = 0;
+        for (int k = 0; k < perPhase; ++k)
+        {
+            const int tap = kOs * k + ph;
+            if (tap >= kOsTaps) break;
+            acc += osH[tap] * osX[(osXi - k) & 63];
+        }
+        osW[(osWi + ph) & 255] = satShape (acc * kOs);
+    }
+    osXi = (osXi + 1) & 63;
+    // the newest 4x sample is osWi + kOs - 1; decimate at phase 0 (index osWi)
+    double y = 0;
+    for (int j = 0; j < kOsTaps; ++j) y += osH[j] * osW[(osWi - j) & 255];
+    osWi = (osWi + kOs) & 255;
+    return y;
 }
 
 void Engine::processChunk (float* const* ch, int numCh, int start, int n, double tempo)
@@ -222,14 +299,18 @@ void Engine::processChunk (float* const* ch, int numCh, int start, int n, double
 
     // ---- per-module constants ----
     const bool modOn[kNumMods] = { on (eq_on), on (deess_on), on (comp_on), on (sat_on), on (shifter_on) && on (shifter_bitMode),
-                                   on (double_on), on (chorus_on), on (delay_on), on (reverb_on) };
+                                   on (double_on), on (chorus_on), on (delay_on), on (reverb_on), on (gate_on) };
+    const double gtOpenLvl = dbToLin (2 * p[gate_threshold]) /* power */, gtCloseLvl = dbToLin (2 * (p[gate_threshold] - 4));
+    const double gtFloor = dbToLin (-p[gate_range]);
+    // release = time to fall by the full range (a constant dB/s slope, like hardware gates)
+    const double gtRelC = std::pow (gtFloor, 1.0 / (std::max (20.0, p[gate_release]) * 0.001 * fs));
+    const bool lmOn = std::abs (p[eq_lmGain]) > 1e-4, hmOn = std::abs (p[eq_hmGain]) > 1e-4;
     const double dsAmt = p[deess_amount] / 100.0, dsMaxRed = 12 * dsAmt;
     const double cThr = p[comp_threshold], cRatio = p[comp_ratio], cKnee = p[comp_knee];
     const double cAtk = std::exp (-1.0 / (std::max (0.1, p[comp_attack]) * 0.001 * fs));
     const double cRel = std::exp (-1.0 / (std::max (10.0, p[comp_release]) * 0.001 * fs));
     const double cMakeup = dbToLin (p[comp_makeup]), cMix = p[comp_mix] / 100.0;
     const double sDrive = p[sat_drive] / 100.0, sMix = p[sat_mix] / 100.0, sPre = dbToLin (sDrive * 18);
-    const int sChar = (int) p[sat_character];
     const bool sTilt = p[sat_tone] != 0;
     const int bBits = kBitDepths[clampv ((int) p[shifter_bitDepth], 0, 3)];
     const int bHold = std::max (1, (int) p[shifter_srReduce]);
@@ -283,16 +364,41 @@ void Engine::processChunk (float* const* ch, int numCh, int start, int n, double
         }
         double x = mono[(size_t) i];
 
+        // Noise gate / expander: power envelope (fast rise, 10 ms fall) of a 100 Hz high-passed side-chain,
+        // 4 dB hysteresis, 30 ms hold, 1 ms open; release = time to fall by the range; closed gain = -range dB.
+        if (modMix[mGate] > 0)
+        {
+            const double sc = gtSc.tick (x);
+            const double e = sc * sc;
+            gtLvl = e > gtLvl ? 0.9 * gtLvl + 0.1 * e : gtDet * gtLvl + (1 - gtDet) * e; // fast rise, 10 ms fall
+            if (gtLvl > gtOpenLvl) { gtOpen = true; gtHold = gtHoldLen; }
+            else if (gtLvl < gtCloseLvl)
+            {
+                if (gtHold > 0) --gtHold;
+                else gtOpen = false;
+            }
+            if (gtOpen) gtG = gtAtk * gtG + (1 - gtAtk);                     // open: 1 ms, linear
+            else gtG = std::max (gtFloor, gtG * gtRelC);                       // close: exponential in dB, stops at the floor
+            grMaxGate = std::max (grMaxGate, (float) -linToDb (gtG));
+            const double y = x * gtG;
+            x = modMix[mGate] >= 1 ? y : x + modMix[mGate] * (y - x);
+        }
+        else { gtSc.reset(); gtLvl = 0; gtG = 1; gtHold = 0; gtOpen = true; }
+
         // EQ
         if (modMix[mEq] > 0)
         {
             double y = x;
             if (eqHpOn) y = eqHp.tick (y);
-            y = eqLs.tick (y); y = eqPk.tick (y); y = eqHs.tick (y);
+            y = eqLs.tick (y);
+            if (lmOn) y = eqLm.tick (y); else eqLm.reset();
+            y = eqPk.tick (y);
+            if (hmOn) y = eqHm.tick (y); else eqHm.reset();
+            y = eqHs.tick (y);
             if (eqLpOn) y = eqLp.tick (y);
             x = modMix[mEq] >= 1 ? y : x + modMix[mEq] * (y - x);
         }
-        else { eqHp.reset(); eqLs.reset(); eqPk.reset(); eqHs.reset(); eqLp.reset(); }
+        else { eqHp.reset(); eqLs.reset(); eqPk.reset(); eqHs.reset(); eqLp.reset(); eqLm.reset(); eqHm.reset(); }
 
         // De-esser
         if (modMix[mDeess] > 0)
@@ -333,25 +439,49 @@ void Engine::processChunk (float* const* ch, int numCh, int start, int n, double
         }
         else { cLvl = 0; cGr = 0; }
 
-        // Saturator
-        if (modMix[mSat] > 0)
+        // Saturator (4x oversampled unless in prototype-compatible mode). The dry signal is delayed by
+        // the oversampler latency whether the module is on or not, so the chain timing never changes.
+        if (protoCompat)
         {
-            const double s = x;
-            double y = s;
-            if (sDrive > 0 && sMix > 0)
+            if (modMix[mSat] > 0)
             {
-                const double u = s * sPre;
-                double v;
-                if (sChar == 1) v = std::tanh (u + 0.15 * u * u);
-                else if (sChar == 2) v = clampv (u, -1.0, 1.0);
-                else v = std::tanh (u);
-                v = satDc.tick (v / sPre);
-                if (sTilt) { v = satLs.tick (v); v = satHs.tick (v); }
-                y = s * (1 - sMix) + v * sMix;
+                const double s = x;
+                double y = s;
+                if (sDrive > 0 && sMix > 0)
+                {
+                    double v = satShape (s * sPre);
+                    v = satDc.tick (v / sPre);
+                    if (sTilt) { v = satLs.tick (v); v = satHs.tick (v); }
+                    y = s * (1 - sMix) + v * sMix;
+                }
+                x = modMix[mSat] >= 1 ? y : x + modMix[mSat] * (y - x);
             }
-            x = modMix[mSat] >= 1 ? y : x + modMix[mSat] * (y - x);
+            else { satDc.reset(); satLs.reset(); satHs.reset(); }
         }
-        else { satDc.reset(); satLs.reset(); satHs.reset(); }
+        else
+        {
+            satDry.push (x);
+            const double s = satDry.at (satDry.w - 1 - kOsLatency);
+            if (modMix[mSat] > 0)
+            {
+                // the oversampler always runs while the module is on, so drive / mix changes are click-free
+                double v = satOversampled (x * sPre);
+                double y = s;
+                if (sDrive > 0 && sMix > 0)
+                {
+                    v = satDc.tick (v / sPre);
+                    if (sTilt) { v = satLs.tick (v); v = satHs.tick (v); }
+                    y = s * (1 - sMix) + v * sMix;
+                }
+                x = modMix[mSat] >= 1 ? y : s + modMix[mSat] * (y - s);
+            }
+            else
+            {
+                satDc.reset(); satLs.reset(); satHs.reset();
+                osX[osXi] = x * sPre; osXi = (osXi + 1) & 63; // keep the input history current
+                x = s;
+            }
+        }
 
         // 8-bit
         if (modMix[mBit] > 0)

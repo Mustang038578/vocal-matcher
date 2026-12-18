@@ -11,9 +11,9 @@ const std::vector<ModuleSpec>& moduleSpecs()
 {
     static const std::vector<ModuleSpec> specs {
         { "eq", "eq", "EQ", col::accent, eq_on, eq_midGain,
-          { eq_hpf, eq_lowGain, eq_lowFreq, eq_midGain, eq_midFreq, eq_midQ, eq_highGain, eq_highFreq, eq_lpf }, VizKind::eqCurve, 0 },
+          { eq_hpf, eq_lowGain, eq_lowFreq, eq_lmGain, eq_lmFreq, eq_lmQ, eq_midGain, eq_midFreq, eq_midQ, eq_hmGain, eq_hmFreq, eq_hmQ, eq_highGain, eq_highFreq, eq_lpf }, VizKind::eqCurve, 0 },
         { "comp", "comp", "Comp", col::accent, comp_on, comp_makeup,
-          { comp_threshold, comp_ratio, comp_attack, comp_release, comp_makeup, comp_knee, comp_mix }, VizKind::compGr, 0 },
+          { comp_threshold, comp_ratio, comp_attack, comp_release, comp_makeup, comp_knee, comp_mix, gate_threshold, gate_range, gate_release }, VizKind::compGr, 0 },
         { "deess", "deess", "De-ess", col::accent, deess_on, deess_amount, { deess_freq, deess_amount, deess_width }, VizKind::deess, 0 },
         { "sat", "sat", "Sat", col::accent, sat_on, sat_drive, { sat_drive, sat_mix, sat_tone }, VizKind::satCurve, 0 },
         { "autotune", "autotune", "Auto-Tune", col::autotune, autotune_on, autotune_amount,
@@ -495,6 +495,7 @@ Drawer::Drawer (VocalMatcherProcessor& p, EditorHost& h, int si) : proc (p), hos
     switch (spec.viz)
     {
         case VizKind::satCurve: addChoice (sat_character, "Character"); break;
+        case VizKind::compGr: addToggle (gate_on, "Noise Gate"); break;
         case VizKind::pitchTrace:
             addChoice (autotune_key, "Key");
             addChoice (autotune_scale, "Scale");
@@ -535,7 +536,12 @@ void Drawer::refresh()
     lock.setHighlight (col::warning);
     paste.setEnabled (proc.hasClipboard (spec.module));
     const bool on = spec.onParam < 0 || proc.get (spec.onParam) > 0.5f;
-    for (auto* k : knobs) k->setActive (on);
+    const bool gateOn = proc.get (gate_on) > 0.5f;
+    for (int i = 0; i < knobs.size(); ++i)
+    {
+        const int idx = spec.drawerKnobs[(size_t) i];
+        knobs[i]->setActive (idx == gate_threshold || idx == gate_range || idx == gate_release ? gateOn : on);
+    }
 
     juce::String line;
     if (spec.viz == VizKind::delayTaps || spec.viz == VizKind::output)
@@ -576,6 +582,8 @@ void Drawer::paint (juce::Graphics& g)
     }
 }
 
+int Drawer::preferredHeight() const { return spec.drawerKnobs.size() > 10 ? 332 : 240; }
+
 void Drawer::resized()
 {
     auto b = getLocalBounds().reduced (20, 0);
@@ -588,12 +596,18 @@ void Drawer::resized()
         head.removeFromRight (2);
     }
     b.removeFromBottom (30);
-    // knobs row
+    // knobs: one row, or two rows for long modules (EQ)
     const int n = knobs.size();
-    const int kw = juce::jmin (110, b.getWidth() / juce::jmax (1, n));
-    auto row = b.removeFromTop (92);
-    int x = row.getCentreX() - kw * n / 2;
-    for (auto* k : knobs) { k->setBounds (x, row.getY(), kw, row.getHeight()); x += kw; }
+    const int rows = n > 10 ? 2 : 1;
+    const int perRow = (n + rows - 1) / rows;
+    const int kw = juce::jmin (110, b.getWidth() / juce::jmax (1, perRow));
+    for (int r = 0; r < rows; ++r)
+    {
+        auto row = b.removeFromTop (92);
+        const int first = r * perRow, count = juce::jmin (perRow, n - first);
+        int x = row.getCentreX() - kw * count / 2;
+        for (int i = first; i < first + count; ++i) { knobs[i]->setBounds (x, row.getY(), kw, row.getHeight()); x += kw; }
+    }
     // extras row
     b.removeFromTop (20);
     auto extras = b.removeFromTop (26);

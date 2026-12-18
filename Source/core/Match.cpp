@@ -245,7 +245,9 @@ std::vector<double> eqCurveDb (const ParamSet& p, double fs, const std::vector<d
     std::vector<Biquad> fl;
     if (p[eq_hpf] > 20) fl.push_back (Biquad::make (BqType::hp, fs, p[eq_hpf], 0, 0.707));
     if (p[eq_lowGain] != 0) fl.push_back (Biquad::make (BqType::lowshelf, fs, p[eq_lowFreq], p[eq_lowGain], 0.707));
+    if (std::abs (p[eq_lmGain]) > 1e-4f) fl.push_back (Biquad::make (BqType::peak, fs, p[eq_lmFreq], p[eq_lmGain], p[eq_lmQ]));
     if (p[eq_midGain] != 0) fl.push_back (Biquad::make (BqType::peak, fs, p[eq_midFreq], p[eq_midGain], p[eq_midQ]));
+    if (std::abs (p[eq_hmGain]) > 1e-4f) fl.push_back (Biquad::make (BqType::peak, fs, p[eq_hmFreq], p[eq_hmGain], p[eq_hmQ]));
     if (p[eq_highGain] != 0) fl.push_back (Biquad::make (BqType::highshelf, fs, p[eq_highFreq], p[eq_highGain], 0.707));
     if (p[eq_lpf] < 19999) fl.push_back (Biquad::make (BqType::lp, fs, p[eq_lpf], 0, 0.707));
     std::vector<double> out;
@@ -254,7 +256,7 @@ std::vector<double> eqCurveDb (const ParamSet& p, double fs, const std::vector<d
     return out;
 }
 
-AudioData renderOffline (const AudioData& input, const ParamSet& params, double* peakDbOut, double* maxGrDbOut)
+AudioData renderOffline (const AudioData& input, const ParamSet& params, double* peakDbOut, double* maxGrDbOut, bool prototypeCompat)
 {
     const size_t n = input.length();
     AudioData out;
@@ -262,6 +264,7 @@ AudioData renderOffline (const AudioData& input, const ParamSet& params, double*
     out.channels.assign (2, std::vector<float> (n, 0.0f));
     auto eng = std::make_unique<Engine>();
     constexpr int kBlock = 1024;
+    eng->setPrototypeCompat (prototypeCompat);
     eng->prepare (input.sampleRate, kBlock);
     eng->snapParams (params.data());
     const int lat = eng->getLatencySamples();

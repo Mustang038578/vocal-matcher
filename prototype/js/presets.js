@@ -36,6 +36,8 @@
     'shifter.wobble': false, 'shifter.wobbleRate': 4, 'shifter.wobbleDepth': 0,
     'eq.on': true, 'eq.hpf': 80, 'eq.lowGain': 0, 'eq.lowFreq': 180, 'eq.midGain': 0, 'eq.midFreq': 2500, 'eq.midQ': 0.8,
     'eq.highGain': 0, 'eq.highFreq': 10000, 'eq.lpf': 20000,
+    'eq.lmGain': 0, 'eq.lmFreq': 300, 'eq.lmQ': 1.2, 'eq.hmGain': 0, 'eq.hmFreq': 3500, 'eq.hmQ': 2,
+    'gate.on': false, 'gate.threshold': -55, 'gate.range': 12, 'gate.release': 150,
     'deess.on': true, 'deess.freq': 6500, 'deess.amount': 25, 'deess.width': 1.0,
     'comp.on': true, 'comp.threshold': -20, 'comp.ratio': 3, 'comp.attack': 10, 'comp.release': 120,
     'comp.makeup': 2, 'comp.knee': 6, 'comp.mix': 100,

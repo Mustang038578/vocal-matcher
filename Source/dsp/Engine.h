@@ -1,8 +1,11 @@
 // The Vocal Matcher processing chain (real-time and offline).
-// Order: Auto-Tune/Shifter (PitchEngine) -> EQ -> De-ess -> Comp -> Sat -> 8-bit -> Doubler ->
+// Order: Auto-Tune/Shifter (PitchEngine) -> Gate -> EQ -> De-ess -> Comp -> Sat -> 8-bit -> Doubler ->
 //        Chorus -> Delay -> Reverb -> Width -> Output -> safety limiter (5 ms look-ahead).
-// Every module from EQ on is a sample-by-sample port of prototype/js/dsp.js; with static
-// parameters the output equals the JS render (delayed by the reported latency).
+// The modules from EQ on started as sample-by-sample ports of prototype/js/dsp.js. Additions that
+// exist only in C++: the noise gate, the low-mid and harsh EQ bells and 4x oversampling in the
+// saturator. With setPrototypeCompat (true) (before prepare) the saturator runs without
+// oversampling, so with the gate off and the extra bells at 0 dB the output equals the JS render
+// (delayed by the reported latency). That mode exists only for the parity test.
 #pragma once
 #include "DspCore.h"
 #include "PitchEngine.h"
@@ -14,7 +17,7 @@ namespace vm
 struct Meters
 {
     std::atomic<float> inPeakDb { -100.0f }, outPeakDb { -100.0f };
-    std::atomic<float> compGrDb { 0.0f }, deessGrDb { 0.0f }, limiterGrDb { 0.0f };
+    std::atomic<float> compGrDb { 0.0f }, deessGrDb { 0.0f }, limiterGrDb { 0.0f }, gateGrDb { 0.0f };
 };
 
 class Engine
@@ -22,7 +25,13 @@ class Engine
 public:
     void prepare (double sampleRate, int maxBlockSize);
     void reset();
-    int getLatencySamples() const { return pitch.getLatencySamples() + limLa; }
+    int getLatencySamples() const { return pitch.getLatencySamples() + limLa + (protoCompat ? 0 : kOsLatency); }
+
+    /** Prototype-compatible mode (no saturator oversampling). Call before prepare(). Test use only. */
+    void setPrototypeCompat (bool on) { protoCompat = on; }
+
+    /** Saturator oversampling: factor, FIR length and the latency it adds (base-rate samples). */
+    static constexpr int kOs = 4, kOsTaps = 129, kOsLatency = (kOsTaps - 1) / kOs;
 
     /** Process in place. ch[0] (and ch[1] if numCh == 2) hold the input and receive the output.
         params: kNumParams values in table units (choices = index, bools = 0/1).
@@ -51,14 +60,19 @@ private:
     double smoothCoef = 0.1;
 
     // module on/off crossfades (0..1)
-    enum Mod { mEq, mDeess, mComp, mSat, mBit, mDouble, mChorus, mDelay, mReverb, kNumMods };
+    enum Mod { mEq, mDeess, mComp, mSat, mBit, mDouble, mChorus, mDelay, mReverb, mGate, kNumMods };
     double modMix[kNumMods] {};
     double modStep = 0.001;
     double bypassMix = 0.0;          // 1 = fully bypassed
 
     // EQ
-    Biquad eqHp, eqLs, eqPk, eqHs, eqLp;
+    Biquad eqHp, eqLs, eqPk, eqHs, eqLp, eqLm, eqHm;
     bool eqHpOn = false, eqLpOn = false;
+    // Noise gate / expander
+    Biquad gtSc;
+    double gtLvl = 0, gtG = 1, gtDet = 0, gtAtk = 0, gtRel = 0;
+    int gtHold = 0, gtHoldLen = 0;
+    bool gtOpen = true;
     // De-esser
     Biquad dsSc, dsHp;
     double dsEnv = 0, dsFull = 0, dsG = 1, dsAtk = 0, dsRel = 0, dsSlow = 0;
@@ -66,6 +80,14 @@ private:
     double cLvl = 0, cGr = 0, cDet = 0;
     // Saturator
     Biquad satDc, satLs, satHs;
+    bool protoCompat = false;
+    double osH[kOsTaps] {};              // linear-phase Kaiser low-pass at the base-rate Nyquist (4x rate)
+    double osX[64] {};                   // base-rate input history (circular)
+    double osW[256] {};                  // 4x-rate shaped history (circular)
+    int osXi = 0, osWi = 0;
+    Ring satDry;                         // dry path delayed by kOsLatency to stay aligned with the wet path
+    double satShape (double u) const;
+    double satOversampled (double s);
     // Bitcrusher
     Biquad bitLp;
     double bitHeld = 0;
@@ -89,7 +111,7 @@ private:
     // Latency-matched dry path for global bypass
     Ring dryL, dryR;
 
-    float pkIn = 0, pkOut = 0, grMaxComp = 0, grMaxDs = 0, grMaxLim = 0;
+    float pkIn = 0, pkOut = 0, grMaxComp = 0, grMaxDs = 0, grMaxLim = 0, grMaxGate = 0;
 };
 
 /** Absolute pitch-class mask (bit n = pitch class n) for key index + scale index (scales.js absoluteMask). */

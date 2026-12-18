@@ -33,7 +33,7 @@ void VocalMatcherEditor::Content::resized()
         e.cards[i]->setBounds (x0, 428, x1 - x0, 228);
     }
     e.footer.setBounds (0, 668, baseWidth, 44);
-    if (e.drawer != nullptr) e.drawer->setBounds (24, 420, 992, 240);
+    if (e.drawer != nullptr) e.drawer->setBounds (24, 660 - e.drawer->preferredHeight(), 992, e.drawer->preferredHeight());
     e.overlay.setBounds (getLocalBounds());
 }
 
@@ -133,7 +133,7 @@ void VocalMatcherEditor::openDrawer (int spec)
     if (drawer != nullptr && drawer->getSpecIndex() == spec) { closeDrawer(); return; }
     drawer = std::make_unique<Drawer> (proc, *this, spec);
     content.addAndMakeVisible (*drawer);
-    drawer->setBounds (24, 420, 992, 240);
+    drawer->setBounds (24, 660 - drawer->preferredHeight(), 992, drawer->preferredHeight());
     if (overlay.isVisible()) overlay.toFront (false);
     refreshAll();
 }

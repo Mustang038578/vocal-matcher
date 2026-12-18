@@ -20,7 +20,9 @@ extern const char* const kQualityMetricNames[6];
 Quality quality (const Features& ref, const Features& out);
 
 /** Render through the full chain offline. Output is stereo and time-aligned with the input. */
-AudioData renderOffline (const AudioData& input, const ParamSet& params, double* peakDbOut = nullptr, double* maxGrDbOut = nullptr);
+/** prototypeCompat: run the engine without the C++-only saturator oversampling (parity test only). */
+AudioData renderOffline (const AudioData& input, const ParamSet& params, double* peakDbOut = nullptr, double* maxGrDbOut = nullptr,
+                         bool prototypeCompat = false);
 
 /** Static EQ curve (dB) of the EQ module at the given frequencies (dsp.js eqCurveDb). */
 std::vector<double> eqCurveDb (const ParamSet& p, double fs, const std::vector<double>& freqs);
