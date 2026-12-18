@@ -109,3 +109,7 @@ xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/Components/"Vocal Matche
 
 ## Licence note
 This project uses JUCE, which is free under the AGPLv3 or with a JUCE licence. Selling a closed-source version of the plugin needs a JUCE licence.
+
+## Browser prototype V2
+
+The `prototype/` folder holds the browser UI prototype (V2): real audio analysis and matching in JavaScript, a 21-preset database, and state management (undo, locks, snapshots, persistence). Start with [`prototype/README.md`](prototype/README.md).

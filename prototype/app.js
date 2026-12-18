@@ -1,6 +1,11 @@
 /* ============================================================
-   VOCAL MATCHER v2 — Prototype Logic
-   Auto-Tune key/scale + Pitch/Formant shifter + 8-bit mode
+   VOCAL MATCHER v2 — UI layer
+   ------------------------------------------------------------
+   The UI (DOM, CSS, layout) is unchanged from the v2 prototype.
+   State now lives in VM.store (js/store.js); parameters are
+   defined in js/params.js; presets in js/presets.js; real
+   analysis / DSP / match in js/analysis.js, js/dsp.js,
+   js/match.js. This file only renders state and forwards input.
    ============================================================ */
 
 (() => {
@@ -10,7 +15,8 @@
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
   /* ==========================================================
-     SIMULATED AUDIO LAYER
+     IDLE ANIMATION (decorative only — NOT a measurement).
+     Shown in a spectrum well until a real file is loaded there.
      ========================================================== */
   const SimulatedAudio = (() => {
     const bands = 56;
@@ -45,26 +51,6 @@
   })();
 
   /* ==========================================================
-     GLOBAL STATE
-     ========================================================== */
-  const AppState = {
-    intensity: 0.60,
-    activeAB: 'a',
-    abSnapshots: { a: null, b: null },
-    modules: {},
-    drawerValues: {},
-    isAnalyzing: false,
-    analyzingTimer: null,
-    activePreset: 'Default Match',
-  };
-
-  /* ==========================================================
-     CONSTANTS
-     ========================================================== */
-  const KEYS = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
-  const SCALES = ['Major','Minor','Chromatic'];
-
-  /* ==========================================================
      VMKNOB
      ========================================================== */
   class VMKnob {
@@ -77,6 +63,8 @@
       this.unit = opts.unit ?? '';
       this.format = opts.format || ((v) => `${v.toFixed(2)}${this.unit ? ' ' + this.unit : ''}`);
       this.onChange = opts.onChange || (() => {});
+      this.onStart = opts.onStart || (() => {});  // gesture start (undo coalescing)
+      this.onEnd = opts.onEnd || (() => {});      // gesture end
       this.dragging = false;
       this._startY = 0;
       this._startValue = 0;
@@ -193,6 +181,7 @@
         this.el.classList.add('dragging');
         this._startY = e.clientY;
         this._startValue = this.value;
+        this.onStart();
         window.addEventListener('mousemove', onMove);
         window.addEventListener('mouseup', onUp);
       };
@@ -213,6 +202,7 @@
         this.el.classList.remove('dragging');
         window.removeEventListener('mousemove', onMove);
         window.removeEventListener('mouseup', onUp);
+        this.onEnd();
       };
 
       this.el.addEventListener('mousedown', onDown);
@@ -224,6 +214,7 @@
         this.el.classList.add('dragging');
         this._startY = e.touches[0].clientY;
         this._startValue = this.value;
+        this.onStart();
         const onMoveT = (ev) => {
           const dy = this._startY - ev.touches[0].clientY;
           const range = this.max - this.min;
@@ -238,6 +229,7 @@
           this.el.classList.remove('dragging');
           window.removeEventListener('touchmove', onMoveT);
           window.removeEventListener('touchend', onUpT);
+          this.onEnd();
         };
         window.addEventListener('touchmove', onMoveT, { passive: false });
         window.addEventListener('touchend', onUpT);
@@ -278,10 +270,10 @@
       });
     }
 
-    setValue(v) {
+    setValue(v, silent) {
       this.value = Math.max(this.min, Math.min(this.max, v));
       this._render();
-      this.onChange(this.value);
+      if (!silent) this.onChange(this.value);
     }
 
     getValue() { return this.value; }
@@ -301,11 +293,18 @@
       this.target = SimulatedAudio.generateSpectrum();
       this.phase = Math.random() * Math.PI * 2;
       this.analyzing = false;
+      this.real = null; // measured 0..1 bar heights once a file is analysed
       this._resizeObserver = new ResizeObserver(() => this._resize());
       this._resizeObserver.observe(canvas);
       this._resize();
       this._loop = this._loop.bind(this);
       requestAnimationFrame(this._loop);
+    }
+
+    /** Show a MEASURED spectrum (array of 0..1, one per bar). null returns to the idle animation. */
+    setRealData(arr) {
+      this.real = arr ? arr.slice(0, this.bars) : null;
+      this.target = this.real ? this.real.slice() : SimulatedAudio.generateSpectrum();
     }
 
     _resize() {
@@ -333,7 +332,7 @@
 
       const now = t * 0.001;
 
-      if (Math.random() < 0.035) {
+      if (!this.real && Math.random() < 0.035) {
         const idx = Math.floor(Math.random() * this.bars);
         const arch = Math.sin((idx / this.bars) * Math.PI);
         this.target[idx] = (0.15 + Math.random() * 0.75) * (0.4 + 0.6 * arch);
@@ -359,9 +358,11 @@
       ctx.fillStyle = grad;
 
       for (let i = 0; i < this.bars; i++) {
-        const env = Math.sin((i / (this.bars - 1)) * Math.PI);
+        // idle animation uses a decorative arch envelope; measured data is drawn as measured (small breathe only)
+        const env = this.real ? 1 : Math.sin((i / (this.bars - 1)) * Math.PI);
         const breathe = 0.5 + 0.5 * Math.sin(now * 1.1 + this.phase + i * 0.14);
-        const h = (this.data[i] * 0.75 + 0.08) * env * (0.85 + 0.15 * breathe);
+        const h = this.real ? this.data[i] * (0.96 + 0.04 * breathe) * 0.92 + 0.02
+          : (this.data[i] * 0.75 + 0.08) * env * (0.85 + 0.15 * breathe);
         const bh = Math.max(2, h * (this.h - 8));
         const x = i * barW + gap / 2;
         const y = this.h - bh - 4;
@@ -395,6 +396,12 @@
     }
 
     burst() {
+      if (this.real) {
+        // analysing animation on measured data: brief lift that settles back to the measurement
+        this.target = this.real.map((v) => Math.min(1, v + (Math.random() < 0.35 ? 0.15 * Math.random() : 0)));
+        setTimeout(() => { if (this.real) this.target = this.real.slice(); }, 450);
+        return;
+      }
       this.target = SimulatedAudio.generateSpectrum();
       for (let i = 0; i < this.bars; i++) {
         if (Math.random() < 0.35) {
@@ -619,338 +626,74 @@
   }
 
   /* ==========================================================
-     MODULE SPECS (6 modules)
+     CORE SYSTEMS (see js/*.js)
+     ========================================================== */
+  const VM = window.VM;
+  const P = VM.params;
+  const store = VM.store.createStore({ storage: safeStorage(), presets: VM.presets });
+
+  function safeStorage() {
+    try { const k = '__vm_probe__'; window.localStorage.setItem(k, '1'); window.localStorage.removeItem(k); return window.localStorage; }
+    catch (e) { return null; } // private mode / file:// restrictions: run without persistence
+  }
+
+  /** Session-only data (not persisted): decoded audio + analysis results. */
+  const session = {
+    audio: { reference: null, target: null },
+    features: { reference: null, target: null },
+    names: { reference: null, target: null },
+    isAnalyzing: false,
+    lastMatch: null,
+  };
+  const ANALYSIS_KEY = 'vocalmatcher.v2.analysis'; // persisted summary of the last analysed files (no audio)
+
+  /* ==========================================================
+     MODULE SPECS (6 module cards) — values come from params.js
      ========================================================== */
   const MODULE_SPECS = [
-    {
-      id: 'eq', title: 'EQ', viz: 'curve', accent: '#2E8BFF',
-      knob: { min: -12, max: 12, value: 2.4, defaultValue: 0, unit: 'dB',
-              format: (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)} dB` },
-      drawer: [
-        { id: 'eqLow',  name: 'Low',  min: -12, max: 12, value: 1.2, unit: 'dB',
-          format: (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)} dB` },
-        { id: 'eqMid',  name: 'Mid',  min: -12, max: 12, value: 2.4, unit: 'dB',
-          format: (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)} dB` },
-        { id: 'eqHigh', name: 'High', min: -12, max: 12, value: 0.8, unit: 'dB',
-          format: (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)} dB` },
-      ],
-    },
-    {
-      id: 'comp', title: 'Comp', viz: 'gr', accent: '#2E8BFF',
-      knob: { min: 0, max: 10, value: 3.5, defaultValue: 0, unit: 'dB',
-              format: (v) => `${v.toFixed(1)} dB` },
-      drawer: [
-        { id: 'compThreshold', name: 'Threshold', min: -40, max: 0, value: -18,
-          unit: 'dB', format: (v) => `${v.toFixed(0)} dB` },
-        { id: 'compRatio',     name: 'Ratio',     min: 1, max: 8, value: 3,
-          unit: ':1', format: (v) => `${v.toFixed(1)}:1` },
-        { id: 'compAttack',    name: 'Attack',    min: 0, max: 100, value: 15,
-          unit: 'ms', format: (v) => `${v.toFixed(0)} ms` },
-      ],
-    },
-    {
-      id: 'deess', title: 'De-ess', viz: 'sibilance', accent: '#2E8BFF',
-      knob: { min: 0, max: 100, value: 42, defaultValue: 0, unit: '%',
-              format: (v) => `${Math.round(v)}%` },
-      drawer: [
-        { id: 'deessFreq',   name: 'Frequency', min: 4000, max: 12000, value: 7000,
-          unit: 'Hz', format: (v) => `${(v / 1000).toFixed(1)} kHz` },
-        { id: 'deessAmount', name: 'Amount',    min: 0, max: 100, value: 42,
-          unit: '%', format: (v) => `${Math.round(v)}%` },
-        { id: 'deessWidth',  name: 'Width',     min: 0.1, max: 2, value: 0.8,
-          unit: 'oct', format: (v) => `${v.toFixed(1)} oct` },
-      ],
-    },
-    {
-      id: 'sat', title: 'Sat', viz: 'wave', accent: '#2E8BFF',
-      knob: { min: 0, max: 100, value: 25, defaultValue: 0, unit: '%',
-              format: (v) => `${Math.round(v)}%` },
-      drawer: [
-        { id: 'satDrive', name: 'Drive', min: 0, max: 100, value: 25,
-          unit: '%', format: (v) => `${Math.round(v)}%` },
-        { id: 'satMix',   name: 'Mix',   min: 0, max: 100, value: 60,
-          unit: '%', format: (v) => `${Math.round(v)}%` },
-        { id: 'satTone',  name: 'Tone',  min: -6, max: 6, value: 0,
-          unit: 'dB', format: (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)} dB` },
-      ],
-    },
-    {
-      id: 'autotune', title: 'Auto-Tune', viz: 'pitchtrack', accent: '#22D3EE',
-      knob: { min: 0, max: 100, value: 75, defaultValue: 50, unit: '%',
-              format: (v) => `${Math.round(v)}%` },
-      keySelect: true,
-      defaultKey: 'C',
-      defaultScale: 'Major',
-      drawer: [
-        { id: 'autoRetune',  name: 'Retune',   min: 0, max: 100, value: 75,
-          unit: 'ms', format: (v) => `${Math.round(v)} ms` },
-        { id: 'autoHuman',   name: 'Humanize', min: 0, max: 100, value: 25,
-          unit: '%', format: (v) => `${Math.round(v)}%` },
-        { id: 'autoVibrato', name: 'Vibrato',  min: 0, max: 100, value: 15,
-          unit: '%', format: (v) => `${Math.round(v)}%` },
-      ],
-    },
-    {
-      id: 'shifter', title: 'Shifter', viz: 'bitcrush', accent: '#F472B6',
-      knob: { min: -12, max: 12, value: 0, defaultValue: 0, unit: 'st',
-              format: (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)} st` },
-      bitToggle: true,
-      defaultBit: false,
-      drawer: [
-        { id: 'shiftFormant', name: 'Formant', min: -12, max: 12, value: 0,
-          unit: 'st', format: (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)} st` },
-        { id: 'shiftBitDepth', name: 'Bit Depth', min: 4, max: 16, value: 8,
-          unit: 'bit', format: (v) => `${Math.round(v)} bit` },
-        { id: 'shiftSR',       name: 'SR Reduce', min: 1, max: 32, value: 4,
-          unit: 'x', format: (v) => `${Math.round(v)}x` },
-      ],
-    },
+    { id: 'eq', title: 'EQ', viz: 'curve', accent: '#2E8BFF' },
+    { id: 'comp', title: 'Comp', viz: 'gr', accent: '#2E8BFF' },
+    { id: 'deess', title: 'De-ess', viz: 'sibilance', accent: '#2E8BFF' },
+    { id: 'sat', title: 'Sat', viz: 'wave', accent: '#2E8BFF' },
+    { id: 'autotune', title: 'Auto-Tune', viz: 'pitchtrack', accent: '#22D3EE', keySelect: true },
+    { id: 'shifter', title: 'Shifter', viz: 'bitcrush', accent: '#F472B6', bitToggle: true },
   ];
+  /** Short option labels for the existing Scale select (labels must stay short: the select width is fixed). */
+  const SCALE_LABELS = {
+    major: 'Major', minor: 'Minor', chromatic: 'Chromatic', dorian: 'Dorian', phrygian: 'Phrygian',
+    majorPentatonic: 'Maj Pent', minorPentatonic: 'Min Pent', blues: 'Blues', arabic: 'Arabic', custom: 'Custom',
+  };
+
+  const ui = { modules: {}, drawer: null, drawerModule: null, drawerKnobs: [], spectra: {}, presetMenu: null };
+
+  function knobOpts(id) {
+    const [min, max] = P.knobRange(id);
+    const d = P.def(id);
+    const dflt = typeof d.default === 'number' ? d.default : min;
+    return { min, max, value: store.get(id), defaultValue: Math.max(min, Math.min(max, dflt)), unit: d.unit || '', format: (v) => P.format(id, v) };
+  }
+  /** Knob -> store. Continuous gestures become ONE undo step (begin/endGesture); wheel/keys coalesce. */
+  function bindKnob(id, extra) {
+    return Object.assign(knobOpts(id), {
+      onStart: () => store.beginGesture(),
+      onEnd: () => store.endGesture(),
+      onChange: (v) => { store.set(id, v, { coalesce: true }); },
+    }, extra || {});
+  }
 
   /* ==========================================================
-     PRESETS — including 7 underground 8-bit presets
-     ========================================================== */
-  const PRESETS = [
-    // Factory
-    {
-      category: 'Factory',
-      name: 'Default Match',
-      key: 'C', scale: 'Major',
-      modules: {
-        eq: { value: 2.4, bypassed: false },
-        comp: { value: 3.5, bypassed: false },
-        deess: { value: 42, bypassed: false },
-        sat: { value: 25, bypassed: false },
-        autotune: { value: 75, bypassed: true },
-        shifter: { value: 0, bypassed: true },
-      },
-      drawers: {},
-      bitMode: false,
-    },
-    {
-      category: 'Factory',
-      name: 'Bright Pop Vocal',
-      key: 'G', scale: 'Major',
-      modules: {
-        eq: { value: 4.0, bypassed: false },
-        comp: { value: 4.2, bypassed: false },
-        deess: { value: 55, bypassed: false },
-        sat: { value: 20, bypassed: false },
-        autotune: { value: 90, bypassed: false },
-        shifter: { value: 0, bypassed: true },
-      },
-      drawers: { eqHigh: 3.5, autoRetune: 95, autoHuman: 10 },
-      bitMode: false,
-    },
-    {
-      category: 'Factory',
-      name: 'Warm Ballad',
-      key: 'F', scale: 'Major',
-      modules: {
-        eq: { value: -1.5, bypassed: false },
-        comp: { value: 2.8, bypassed: false },
-        deess: { value: 35, bypassed: false },
-        sat: { value: 30, bypassed: false },
-        autotune: { value: 60, bypassed: false },
-        shifter: { value: 0, bypassed: true },
-      },
-      drawers: { eqLow: 2.0, autoHuman: 40 },
-      bitMode: false,
-    },
-    {
-      category: 'Factory',
-      name: 'Rap / Hip-Hop',
-      key: 'D', scale: 'Minor',
-      modules: {
-        eq: { value: 1.8, bypassed: false },
-        comp: { value: 5.5, bypassed: false },
-        deess: { value: 50, bypassed: false },
-        sat: { value: 35, bypassed: false },
-        autotune: { value: 85, bypassed: false },
-        shifter: { value: 0, bypassed: true },
-      },
-      drawers: { compThreshold: -22, autoRetune: 85 },
-      bitMode: false,
-    },
-    {
-      category: 'Factory',
-      name: 'Broadcast Polish',
-      key: 'C', scale: 'Major',
-      modules: {
-        eq: { value: 3.0, bypassed: false },
-        comp: { value: 6.5, bypassed: false },
-        deess: { value: 70, bypassed: false },
-        sat: { value: 15, bypassed: false },
-        autotune: { value: 50, bypassed: true },
-        shifter: { value: 0, bypassed: true },
-      },
-      drawers: { compRatio: 4.5, compThreshold: -24 },
-      bitMode: false,
-    },
-    {
-      category: 'Factory',
-      name: 'Lo-Fi Texture',
-      key: 'A', scale: 'Minor',
-      modules: {
-        eq: { value: -2.0, bypassed: false },
-        comp: { value: 3.0, bypassed: false },
-        deess: { value: 20, bypassed: false },
-        sat: { value: 65, bypassed: false },
-        autotune: { value: 40, bypassed: false },
-        shifter: { value: 0, bypassed: false },
-      },
-      drawers: { satDrive: 65, autoHuman: 60, shiftBitDepth: 8 },
-      bitMode: true,
-    },
-
-    // Underground 8-bit presets
-    {
-      category: 'Underground 8-Bit',
-      name: 'SL4YER Rage',
-      key: 'F', scale: 'Minor',
-      modules: {
-        eq: { value: 2.0, bypassed: false },
-        comp: { value: 6.0, bypassed: false },
-        deess: { value: 30, bypassed: false },
-        sat: { value: 80, bypassed: false },
-        autotune: { value: 95, bypassed: false },
-        shifter: { value: 2.0, bypassed: false },
-      },
-      drawers: {
-        eqHigh: 2.5, compRatio: 5.0, compThreshold: -24,
-        autoRetune: 95, autoHuman: 5,
-        shiftBitDepth: 8, shiftSR: 8, shiftFormant: 1.0,
-      },
-      bitMode: true,
-    },
-    {
-      category: 'Underground 8-Bit',
-      name: 'Prettifun Plugg',
-      key: 'C#', scale: 'Minor',
-      modules: {
-        eq: { value: 1.2, bypassed: false },
-        comp: { value: 3.0, bypassed: false },
-        deess: { value: 40, bypassed: false },
-        sat: { value: 35, bypassed: false },
-        autotune: { value: 70, bypassed: false },
-        shifter: { value: 1.0, bypassed: false },
-      },
-      drawers: {
-        eqLow: 1.5, eqHigh: 2.0, autoRetune: 70, autoHuman: 35,
-        shiftFormant: 2.0, shiftBitDepth: 8, shiftSR: 4,
-      },
-      bitMode: true,
-    },
-    {
-      category: 'Underground 8-Bit',
-      name: 'Westwood Emo',
-      key: 'B', scale: 'Minor',
-      modules: {
-        eq: { value: 1.5, bypassed: false },
-        comp: { value: 4.0, bypassed: false },
-        deess: { value: 45, bypassed: false },
-        sat: { value: 40, bypassed: false },
-        autotune: { value: 65, bypassed: false },
-        shifter: { value: 3.0, bypassed: false },
-      },
-      drawers: {
-        eqHigh: 3.0, autoRetune: 65, autoHuman: 30, autoVibrato: 25,
-        shiftFormant: 3.0, shiftBitDepth: 8, shiftSR: 3,
-      },
-      bitMode: true,
-    },
-    {
-      category: 'Underground 8-Bit',
-      name: 'Chipmunk Lead',
-      key: 'E', scale: 'Major',
-      modules: {
-        eq: { value: 2.5, bypassed: false },
-        comp: { value: 5.0, bypassed: false },
-        deess: { value: 55, bypassed: false },
-        sat: { value: 60, bypassed: false },
-        autotune: { value: 90, bypassed: false },
-        shifter: { value: 7.0, bypassed: false },
-      },
-      drawers: {
-        eqHigh: 4.0, autoRetune: 90, autoHuman: 5,
-        shiftFormant: 7.0, shiftBitDepth: 8, shiftSR: 6,
-      },
-      bitMode: true,
-    },
-    {
-      category: 'Underground 8-Bit',
-      name: 'Drill Rage',
-      key: 'D#', scale: 'Minor',
-      modules: {
-        eq: { value: 1.0, bypassed: false },
-        comp: { value: 7.0, bypassed: false },
-        deess: { value: 25, bypassed: false },
-        sat: { value: 70, bypassed: false },
-        autotune: { value: 95, bypassed: false },
-        shifter: { value: 1.0, bypassed: false },
-      },
-      drawers: {
-        eqLow: 3.0, compRatio: 6.0, compThreshold: -26, compAttack: 5,
-        autoRetune: 95, autoHuman: 5,
-        shiftBitDepth: 8, shiftSR: 10, shiftFormant: 0.0,
-      },
-      bitMode: true,
-    },
-    {
-      category: 'Underground 8-Bit',
-      name: 'Plugg Bells',
-      key: 'A', scale: 'Minor',
-      modules: {
-        eq: { value: 2.2, bypassed: false },
-        comp: { value: 3.5, bypassed: false },
-        deess: { value: 35, bypassed: false },
-        sat: { value: 30, bypassed: false },
-        autotune: { value: 80, bypassed: false },
-        shifter: { value: 5.0, bypassed: false },
-      },
-      drawers: {
-        eqMid: 4.0, eqHigh: 3.5, autoRetune: 80, autoHuman: 20,
-        shiftFormant: 2.0, shiftBitDepth: 8, shiftSR: 3,
-      },
-      bitMode: true,
-    },
-    {
-      category: 'Underground 8-Bit',
-      name: 'Gritty 808 Rage',
-      key: 'G', scale: 'Minor',
-      modules: {
-        eq: { value: 0.5, bypassed: false },
-        comp: { value: 8.0, bypassed: false },
-        deess: { value: 20, bypassed: false },
-        sat: { value: 90, bypassed: false },
-        autotune: { value: 92, bypassed: false },
-        shifter: { value: -1.0, bypassed: false },
-      },
-      drawers: {
-        eqLow: 4.0, compRatio: 7.0, compThreshold: -28, compAttack: 3,
-        autoRetune: 92, autoHuman: 3,
-        shiftBitDepth: 6, shiftSR: 12, shiftFormant: -1.0,
-      },
-      bitMode: true,
-    },
-  ];
-
-  /* ==========================================================
-     MODULE CARD BUILDER
+     MODULE CARD BUILDER (same markup as the original prototype)
      ========================================================== */
   function buildModuleCard(spec) {
     const card = document.createElement('div');
     card.className = 'module-card';
     card.dataset.module = spec.id;
+    const cardParam = P.UI_MAP.card[spec.id];
 
     let keyHtml = '';
     if (spec.keySelect) {
-      const keyOpts = KEYS.map(k =>
-        `<option value="${k}"${k === spec.defaultKey ? ' selected' : ''}>${k}</option>`
-      ).join('');
-      const scaleOpts = SCALES.map(s =>
-        `<option value="${s}"${s === spec.defaultScale ? ' selected' : ''}>${s}</option>`
-      ).join('');
+      const keyOpts = VM.scales.KEYS.map((k) => `<option value="${k}">${k}</option>`).join('');
+      const scaleOpts = P.def('autotune.scale').choices.map((s) => `<option value="${s}">${SCALE_LABELS[s] || s}</option>`).join('');
       keyHtml = `
         <div class="key-row">
           <label for="key-${spec.id}">Key</label>
@@ -968,8 +711,8 @@
       bitHtml = `
         <div class="bit-toggle-row">
           <span class="bit-toggle-label">8-Bit Mode</span>
-          <div class="bit-toggle${spec.defaultBit ? ' is-on' : ''}" role="switch"
-               aria-checked="${spec.defaultBit}" aria-label="8-Bit mode" tabindex="0"></div>
+          <div class="bit-toggle" role="switch"
+               aria-checked="false" aria-label="8-Bit mode" tabindex="0"></div>
         </div>
       `;
     }
@@ -996,105 +739,109 @@
 
     const knobEl = $('[data-knob]', card);
     const valueEl = $('.module-value', card);
+    const [kmin, kmax] = P.knobRange(cardParam);
 
     function updateValueLabel(v) {
-      const txt = spec.knob.format(v);
+      const txt = P.format(cardParam, v);
       const m = txt.match(/([-+]?[\d.]+)\s*(.*)/);
-      if (m) {
-        valueEl.innerHTML = `${m[1]}<span class="unit">${m[2] ? ' ' + m[2] : ''}</span>`;
-      } else {
-        valueEl.textContent = txt;
-      }
+      if (m) valueEl.innerHTML = `${m[1]}<span class="unit">${m[2] ? ' ' + m[2] : ''}</span>`;
+      else valueEl.textContent = txt;
     }
 
-    const vizCanvas = $('canvas', card);
-    const viz = new ModuleViz(vizCanvas, spec.viz, spec.accent);
-
-    const knob = new VMKnob(knobEl, {
-      ...spec.knob,
-      onChange: (v) => {
-        updateValueLabel(v);
-        const range = spec.knob.max - spec.knob.min;
-        viz.setIntensity((v - spec.knob.min) / range);
-        if (AppState.modules[spec.id]) AppState.modules[spec.id].value = v;
-      },
-    });
+    const viz = new ModuleViz($('canvas', card), spec.viz, spec.accent);
+    const knob = new VMKnob(knobEl, bindKnob(cardParam));
     updateValueLabel(knob.getValue());
-    viz.setIntensity((knob.getValue() - spec.knob.min) / (spec.knob.max - spec.knob.min));
+    viz.setIntensity((knob.getValue() - kmin) / (kmax - kmin));
 
     const bypass = $('.module-bypass', card);
-    bypass.setAttribute('aria-checked', 'true');
-    bypass.setAttribute('aria-label', `Enable ${spec.title}`);
-    const toggleBypass = () => {
-      const nowBypassed = card.classList.toggle('bypassed');
-      bypass.setAttribute('aria-checked', String(!nowBypassed));
-      if (AppState.modules[spec.id]) AppState.modules[spec.id].bypassed = nowBypassed;
-    };
+    const onParam = P.UI_MAP.toggle[spec.id];
+    const toggleBypass = () => store.set(onParam, !store.get(onParam));
     bypass.addEventListener('click', (e) => { e.stopPropagation(); toggleBypass(); });
     bypass.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleBypass(); }
     });
 
-    const expandBtn = $('.module-expand', card);
-    expandBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      openDrawer(spec);
-    });
+    $('.module-expand', card).addEventListener('click', (e) => { e.stopPropagation(); openDrawer(spec); });
 
-    // Key + scale selectors
     let keySel = null, scaleSel = null;
     if (spec.keySelect) {
       keySel = $('.key-selector', card);
       scaleSel = $('.scale-selector', card);
-      keySel.addEventListener('change', () => {
-        if (AppState.modules[spec.id]) AppState.modules[spec.id].key = keySel.value;
-      });
-      scaleSel.addEventListener('change', () => {
-        if (AppState.modules[spec.id]) AppState.modules[spec.id].scale = scaleSel.value;
-      });
+      keySel.addEventListener('change', () => store.set(P.UI_MAP.key, keySel.value));
+      scaleSel.addEventListener('change', () => store.set(P.UI_MAP.scale, scaleSel.value));
     }
 
-    // 8-bit toggle
     let bitToggle = null;
     if (spec.bitToggle) {
       bitToggle = $('.bit-toggle', card);
-      const toggleBit = () => {
-        const on = bitToggle.classList.toggle('is-on');
-        bitToggle.setAttribute('aria-checked', String(on));
-        if (AppState.modules[spec.id]) AppState.modules[spec.id].bitMode = on;
-      };
+      const toggleBit = () => store.set(P.UI_MAP.bit, !store.get(P.UI_MAP.bit));
       bitToggle.addEventListener('click', toggleBit);
       bitToggle.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleBit(); }
       });
     }
 
-    AppState.modules[spec.id] = {
-      value: knob.getValue(),
-      bypassed: false,
-      knob, viz, card, spec,
-      key: spec.keySelect ? spec.defaultKey : null,
-      scale: spec.keySelect ? spec.defaultScale : null,
-      bitMode: spec.bitToggle ? spec.defaultBit : null,
-      keySel, scaleSel, bitToggle,
-    };
-
+    ui.modules[spec.id] = { card, knob, viz, cardParam, onParam, kmin, kmax, updateValueLabel, keySel, scaleSel, bitToggle, bypass };
     return card;
   }
 
+  /** Render one module card from the store (no events fired back). */
+  function syncModule(id) {
+    const m = ui.modules[id];
+    if (!m) return;
+    const v = store.get(m.cardParam);
+    if (Math.abs(m.knob.getValue() - v) > 1e-9) m.knob.setValue(v, true);
+    m.updateValueLabel(v);
+    m.viz.setIntensity((v - m.kmin) / (m.kmax - m.kmin));
+    const on = !!store.get(m.onParam);
+    m.card.classList.toggle('bypassed', !on);
+    m.bypass.setAttribute('aria-checked', String(on));
+    if (m.keySel) {
+      m.keySel.value = store.get(P.UI_MAP.key);
+      m.scaleSel.value = store.get(P.UI_MAP.scale);
+    }
+    if (m.bitToggle) {
+      const bit = !!store.get(P.UI_MAP.bit);
+      m.bitToggle.classList.toggle('is-on', bit);
+      m.bitToggle.setAttribute('aria-checked', String(bit));
+    }
+  }
+
   /* ==========================================================
-     MODULE DRAWER
+     MODULE DRAWER (same markup; knobs bound to the same params as the cards)
      ========================================================== */
-  let activeDrawer = null;
-  let activeDrawerModuleId = null;
+  function fillDrawer(spec) {
+    const body = $('.drawer-body', ui.drawer);
+    body.innerHTML = '';
+    ui.drawerKnobs = [];
+    P.UI_MAP.drawer[spec.id].forEach((id) => {
+      const wrap = document.createElement('div');
+      wrap.className = 'drawer-knob';
+      wrap.innerHTML = `
+        <div class="vmknob" data-drawer-knob></div>
+        <div class="drawer-knob-label">${P.def(id).label}</div>
+        <div class="drawer-knob-value"></div>
+      `;
+      const valueEl = $('.drawer-knob-value', wrap);
+      const knob = new VMKnob($('[data-drawer-knob]', wrap), bindKnob(id));
+      valueEl.textContent = P.format(id, store.get(id));
+      body.appendChild(wrap);
+      ui.drawerKnobs.push({ id, knob, valueEl });
+    });
+  }
+  function syncDrawer() {
+    ui.drawerKnobs.forEach(({ id, knob, valueEl }) => {
+      const v = store.get(id);
+      const [lo, hi] = P.knobRange(id);
+      const kv = Math.max(lo, Math.min(hi, v));
+      if (Math.abs(knob.getValue() - kv) > 1e-9) knob.setValue(kv, true);
+      valueEl.textContent = P.format(id, v);
+    });
+  }
 
   function openDrawer(spec) {
-    if (activeDrawerModuleId === spec.id) {
-      closeDrawer();
-      return;
-    }
+    if (ui.drawerModule === spec.id) { closeDrawer(); return; }
     closeDrawer();
-
     const drawer = document.createElement('div');
     drawer.className = 'module-drawer';
     drawer.innerHTML = `
@@ -1108,83 +855,49 @@
       </div>
       <div class="drawer-body"></div>
     `;
-
-    const body = $('.drawer-body', drawer);
-    spec.drawer.forEach((d) => {
-      const persisted = AppState.drawerValues[d.id];
-      const initialValue = typeof persisted === 'number' ? persisted : d.value;
-
-      const wrap = document.createElement('div');
-      wrap.className = 'drawer-knob';
-      wrap.innerHTML = `
-        <div class="vmknob" data-drawer-knob></div>
-        <div class="drawer-knob-label">${d.name}</div>
-        <div class="drawer-knob-value"></div>
-      `;
-      const knobEl = $('[data-drawer-knob]', wrap);
-      const valueEl = $('.drawer-knob-value', wrap);
-      const knob = new VMKnob(knobEl, {
-        ...d,
-        value: initialValue,
-        onChange: (v) => {
-          AppState.drawerValues[d.id] = v;
-          valueEl.textContent = d.format(v);
-        },
-      });
-      valueEl.textContent = d.format(knob.getValue());
-      body.appendChild(wrap);
-    });
-
+    ui.drawer = drawer;
+    ui.drawerModule = spec.id;
+    fillDrawer(spec);
     $('#app').appendChild(drawer);
     requestAnimationFrame(() => drawer.classList.add('is-open'));
-
     $('.drawer-close', drawer).addEventListener('click', closeDrawer);
-
-    activeDrawer = drawer;
-    activeDrawerModuleId = spec.id;
-    const card = AppState.modules[spec.id].card;
-    card.classList.add('expanded');
+    ui.modules[spec.id].card.classList.add('expanded');
   }
 
   function closeDrawer() {
-    if (!activeDrawer) return;
-    const drawer = activeDrawer;
+    if (!ui.drawer) return;
+    const drawer = ui.drawer;
     drawer.classList.remove('is-open');
-    if (activeDrawerModuleId && AppState.modules[activeDrawerModuleId]) {
-      AppState.modules[activeDrawerModuleId].card.classList.remove('expanded');
-    }
+    if (ui.drawerModule && ui.modules[ui.drawerModule]) ui.modules[ui.drawerModule].card.classList.remove('expanded');
     setTimeout(() => drawer.remove(), 220);
-    activeDrawer = null;
-    activeDrawerModuleId = null;
+    ui.drawer = null; ui.drawerModule = null; ui.drawerKnobs = [];
   }
 
   /* ==========================================================
-     INTENSITY SLIDER
+     INTENSITY SLIDER (global.intensity, 0..100)
      ========================================================== */
+  let renderIntensity = () => {};
   function initIntensitySlider() {
     const track = $('#intensityTrack');
     const fill = $('#intensityFill');
     const thumb = $('#intensityThumb');
     const valueEl = $('#intensityValue');
-    let value = AppState.intensity;
+    const setV = (v01) => store.set(P.UI_MAP.intensity, Math.round(Math.max(0, Math.min(1, v01)) * 100), { undo: false, markDirty: false });
+    const get01 = () => store.get(P.UI_MAP.intensity) / 100;
 
-    const render = () => {
-      const pct = Math.round(value * 100);
+    renderIntensity = () => {
+      const pct = Math.round(store.get(P.UI_MAP.intensity));
       fill.style.width = `${pct}%`;
       thumb.style.left = `${pct}%`;
       valueEl.textContent = `${pct}%`;
       track.setAttribute('aria-valuenow', String(pct));
-      AppState.intensity = value;
     };
 
     const setFromEvent = (e) => {
       const rect = track.getBoundingClientRect();
       const clientX = e.touches ? e.touches[0].clientX : e.clientX;
-      const x = clientX - rect.left;
-      value = Math.max(0, Math.min(1, x / rect.width));
-      render();
+      setV((clientX - rect.left) / rect.width);
     };
-
     const onDown = (e) => {
       e.preventDefault();
       thumb.classList.add('dragging');
@@ -1202,145 +915,46 @@
       window.addEventListener('touchmove', onMove, { passive: false });
       window.addEventListener('touchend', onUp);
     };
-
     track.addEventListener('mousedown', onDown);
     track.addEventListener('touchstart', onDown, { passive: false });
-
     track.addEventListener('keydown', (e) => {
-      if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
-        e.preventDefault(); value = Math.min(1, value + 0.02); render();
-      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
-        e.preventDefault(); value = Math.max(0, value - 0.02); render();
-      } else if (e.key === 'Home') {
-        e.preventDefault(); value = 0; render();
-      } else if (e.key === 'End') {
-        e.preventDefault(); value = 1; render();
-      }
+      if (e.key === 'ArrowRight' || e.key === 'ArrowUp') { e.preventDefault(); setV(get01() + 0.02); }
+      else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') { e.preventDefault(); setV(get01() - 0.02); }
+      else if (e.key === 'Home') { e.preventDefault(); setV(0); }
+      else if (e.key === 'End') { e.preventDefault(); setV(1); }
     });
-
-    render();
+    renderIntensity();
   }
 
   /* ==========================================================
-     A/B TOGGLE
+     A/B TOGGLE (store slots A/B; C/D + named snapshots via API)
      ========================================================== */
+  function renderAB() {
+    const active = store.activeSlot.toLowerCase();
+    $$('.ab-btn', $('#abToggle')).forEach((b) => {
+      const isActive = b.dataset.ab === active;
+      b.classList.toggle('is-active', isActive);
+      b.setAttribute('aria-pressed', String(isActive));
+    });
+  }
   function initABToggle() {
-    const toggle = $('#abToggle');
-    const buttons = $$('.ab-btn', toggle);
-
-    function snapshotCurrent() {
-      const snap = {
-        modules: {},
-        drawers: { ...AppState.drawerValues },
-        presetName: AppState.activePreset,
-      };
-      for (const [id, mod] of Object.entries(AppState.modules)) {
-        snap.modules[id] = {
-          value: mod.knob.getValue(),
-          bypassed: mod.card.classList.contains('bypassed'),
-          key: mod.key,
-          scale: mod.scale,
-          bitMode: mod.bitMode,
-        };
-      }
-      return snap;
-    }
-
-    function applySnapshot(snap) {
-      if (!snap) return;
-      AppState.drawerValues = { ...snap.drawers };
-
-      for (const [id, s] of Object.entries(snap.modules)) {
-        const mod = AppState.modules[id];
-        if (!mod) continue;
-        mod.knob.setValue(s.value);
-        const isBypassed = mod.card.classList.contains('bypassed');
-        if (isBypassed !== s.bypassed) {
-          mod.card.classList.toggle('bypassed', s.bypassed);
-          $('.module-bypass', mod.card).setAttribute('aria-checked', String(!s.bypassed));
-        }
-        // Auto-tune key/scale
-        if (mod.keySel && s.key) {
-          mod.keySel.value = s.key;
-          mod.key = s.key;
-        }
-        if (mod.scaleSel && s.scale) {
-          mod.scaleSel.value = s.scale;
-          mod.scale = s.scale;
-        }
-        // Shifter bit mode
-        if (mod.bitToggle && typeof s.bitMode === 'boolean') {
-          mod.bitToggle.classList.toggle('is-on', s.bitMode);
-          mod.bitToggle.setAttribute('aria-checked', String(s.bitMode));
-          mod.bitMode = s.bitMode;
-        }
-      }
-
-      // Refresh open drawer
-      if (activeDrawer && activeDrawerModuleId) {
-        const spec = MODULE_SPECS.find((m) => m.id === activeDrawerModuleId);
-        if (spec) {
-          const body = $('.drawer-body', activeDrawer);
-          if (body) {
-            body.innerHTML = '';
-            spec.drawer.forEach((d) => {
-              const persisted = AppState.drawerValues[d.id];
-              const initialValue = typeof persisted === 'number' ? persisted : d.value;
-              const wrap = document.createElement('div');
-              wrap.className = 'drawer-knob';
-              wrap.innerHTML = `
-                <div class="vmknob" data-drawer-knob></div>
-                <div class="drawer-knob-label">${d.name}</div>
-                <div class="drawer-knob-value"></div>
-              `;
-              const knobEl = $('[data-drawer-knob]', wrap);
-              const valueEl = $('.drawer-knob-value', wrap);
-              const knob = new VMKnob(knobEl, {
-                ...d,
-                value: initialValue,
-                onChange: (v) => {
-                  AppState.drawerValues[d.id] = v;
-                  valueEl.textContent = d.format(v);
-                },
-              });
-              valueEl.textContent = d.format(knob.getValue());
-              body.appendChild(wrap);
-            });
-          }
-        }
-      }
-    }
-
-    AppState.abSnapshots.a = snapshotCurrent();
-    AppState.abSnapshots.b = snapshotCurrent();
-
-    buttons.forEach((btn) => {
+    $$('.ab-btn', $('#abToggle')).forEach((btn) => {
       btn.addEventListener('click', () => {
-        const target = btn.dataset.ab;
-        if (target === AppState.activeAB) return;
-
-        AppState.abSnapshots[AppState.activeAB] = snapshotCurrent();
-
-        AppState.activeAB = target;
-        buttons.forEach((b) => {
-          const isActive = b.dataset.ab === target;
-          b.classList.toggle('is-active', isActive);
-          b.setAttribute('aria-pressed', String(isActive));
-        });
-
-        applySnapshot(AppState.abSnapshots[target]);
-
-        const matchBar = $('#matchBar');
-        matchBar.animate(
+        const target = btn.dataset.ab.toUpperCase();
+        if (!store.switchSlot(target)) return;
+        renderAB();
+        $('#matchBar').animate(
           [{ filter: 'brightness(1)' }, { filter: 'brightness(1.15)' }, { filter: 'brightness(1)' }],
           { duration: 250, easing: 'ease-out' }
         );
+        announce(`Slot ${target} recalled.`);
       });
     });
+    renderAB();
   }
 
   /* ==========================================================
-     STAT COUNTER
+     STATS (real measurements only; "—" until a file is analysed)
      ========================================================== */
   function animateStat(el, from, to, opts = {}) {
     const dur = opts.duration || 600;
@@ -1356,174 +970,243 @@
     };
     requestAnimationFrame(tick);
   }
-
-  function refreshStats(seed) {
-    const refStats = SimulatedAudio.generateStats(seed);
-    const tgtStats = SimulatedAudio.generateStats(seed * 1.37 + 0.11);
-
-    const updates = [
-      { el: $('[data-stat="rms-ref"]'),    to: refStats.rms,   unit: ' dB', dec: 1 },
-      { el: $('[data-stat="crest-ref"]'),  to: refStats.crest, unit: '',    dec: 1 },
-      { el: $('[data-stat="lufs-ref"]'),   to: refStats.lufs,  unit: '',    dec: 1 },
-      { el: $('[data-stat="rms-target"]'), to: tgtStats.rms,   unit: ' dB', dec: 1 },
-      { el: $('[data-stat="crest-target"]'), to: tgtStats.crest, unit: '',  dec: 1 },
-      { el: $('[data-stat="lufs-target"]'),  to: tgtStats.lufs,  unit: '',  dec: 1 },
-    ];
-
-    updates.forEach(({ el, to, unit, dec }) => {
+  function setStats(which, f) {
+    const prefix = which === 'reference' ? 'ref' : 'target';
+    const items = [['rms', f ? f.rmsDb : null, ' dB'], ['crest', f ? f.crestDb : null, ''], ['lufs', f ? f.lufs : null, '']];
+    items.forEach(([k, v, unit]) => {
+      const el = $(`[data-stat="${k}-${prefix}"]`);
       if (!el) return;
-      const fromMatch = el.textContent.match(/-?[\d.]+/);
-      const from = fromMatch ? parseFloat(fromMatch[0]) : to;
-      animateStat(el, from, to, { duration: 500, decimals: dec, unit });
+      if (v === null || !Number.isFinite(v)) { el.textContent = '—'; return; }
+      const m = el.textContent.match(/-?[\d.]+/);
+      animateStat(el, m ? parseFloat(m[0]) : v, v, { duration: 500, decimals: 1, unit });
+    });
+  }
+  /** Measured display spectrum (dB per bar) -> 0..1 bar heights (60 dB range under the peak bar). */
+  function spectrumTo01(displayDb) {
+    const max = Math.max.apply(null, displayDb);
+    return displayDb.map((d) => Math.max(0, Math.min(1, (d - (max - 60)) / 60)));
+  }
+  function setCardTitle(which) {
+    const card = which === 'reference' ? $('#referenceCard') : $('#targetCard');
+    const f = session.features[which];
+    const name = session.names[which];
+    const k = f && f.pitch && f.pitch.key && f.pitch.key.key ? `${f.pitch.key.key} ${f.pitch.key.scale} (estimate, ${Math.round(f.pitch.key.confidence * 100)}% confidence)` : 'key not estimated';
+    card.title = f ? `${name} — ${f.duration.toFixed(1)} s, peak ${f.peakDb.toFixed(1)} dBFS, centroid ${Math.round(f.centroidHz)} Hz, sibilance ${f.sibilanceDb.toFixed(1)} dB, dynamics ${f.dynamicsDb.toFixed(1)} dB, ${k}` : '';
+  }
+
+  /* ==========================================================
+     LOAD BUTTONS — real file decode + analysis
+     ========================================================== */
+  function initLoadButtons() {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'audio/*,.wav,.mp3,.flac,.ogg,.m4a,.aac';
+    input.hidden = true;
+    input.setAttribute('aria-hidden', 'true');
+    input.tabIndex = -1;
+    document.body.appendChild(input); // outside #app: no layout impact
+    let pending = null;
+
+    $$('[data-load]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (session.isAnalyzing) return;
+        pending = btn.dataset.load;
+        input.value = '';
+        input.click();
+      });
+    });
+    input.addEventListener('change', () => {
+      const file = input.files && input.files[0];
+      if (file && pending) loadFile(pending, file);
+    });
+  }
+
+  async function loadFile(which, file) {
+    const card = which === 'reference' ? $('#referenceCard') : $('#targetCard');
+    const spec = ui.spectra[which];
+    card.classList.add('analyzing');
+    spec.setAnalyzing(true);
+    try {
+      const buf = await VM.analysis.decodeFile(file);
+      await new Promise((r) => setTimeout(r, 0));
+      const f = VM.analysis.analyze(buf);
+      session.audio[which] = buf;
+      session.features[which] = f;
+      session.names[which] = file.name;
+      spec.setRealData(spectrumTo01(f.displayDb));
+      setStats(which, f);
+      setCardTitle(which);
+      persistAnalysis();
+      card.classList.add('pulse-success');
+      setTimeout(() => card.classList.remove('pulse-success'), 750);
+      const key = f.pitch && f.pitch.key && f.pitch.key.key
+        ? ` Estimated key ${f.pitch.key.key} ${f.pitch.key.scale}, confidence ${Math.round(f.pitch.key.confidence * 100)}%.` : '';
+      announce(`${which === 'reference' ? 'Reference' : 'Target'} loaded: ${file.name}. LUFS ${f.lufs.toFixed(1)}, RMS ${f.rmsDb.toFixed(1)} dB, crest ${f.crestDb.toFixed(1)} dB.${key}`);
+      return f;
+    } catch (err) {
+      announce(`Could not read ${file.name}: ${err && err.message ? err.message : err}`);
+      console.warn('[VocalMatcher] decode/analysis failed:', err);
+      return null;
+    } finally {
+      card.classList.remove('analyzing');
+      spec.setAnalyzing(false);
+    }
+  }
+
+  /** Persist a summary of analysed files (not the audio) so the cards survive a refresh. */
+  function persistAnalysis() {
+    const st = safeStorage();
+    if (!st) return;
+    const pick = (f, name) => (f ? { name, rmsDb: f.rmsDb, crestDb: f.crestDb, lufs: f.lufs, peakDb: f.peakDb, centroidHz: f.centroidHz,
+      sibilanceDb: f.sibilanceDb, dynamicsDb: f.dynamicsDb, duration: f.duration, displayDb: f.displayDb,
+      pitch: f.pitch ? { key: f.pitch.key } : null } : null);
+    try {
+      st.setItem(ANALYSIS_KEY, JSON.stringify({ v: 1, reference: pick(session.features.reference, session.names.reference), target: pick(session.features.target, session.names.target) }));
+    } catch (e) { /* quota: ignore */ }
+  }
+  function restoreAnalysis() {
+    const st = safeStorage();
+    let data = null;
+    try { data = st && JSON.parse(st.getItem(ANALYSIS_KEY) || 'null'); } catch (e) { data = null; }
+    ['reference', 'target'].forEach((w) => {
+      const f = data && data[w];
+      if (f && Array.isArray(f.displayDb)) {
+        // summary only: the audio itself must be re-loaded before Match can run
+        session.features[w] = f; session.names[w] = f.name;
+        ui.spectra[w].setRealData(spectrumTo01(f.displayDb));
+        setStats(w, f);
+        setCardTitle(w);
+      } else setStats(w, null);
     });
   }
 
   /* ==========================================================
-     MATCH FLOW
+     MATCH FLOW — real closed-loop match (js/match.js)
      ========================================================== */
-  function initMatchFlow(spectra) {
+  function initMatchFlow() {
     const btn = $('#matchBtn');
     const btnText = $('#matchText');
     const progress = $('#matchProgress');
-    const refCard = $('#referenceCard');
-    const tgtCard = $('#targetCard');
-    const cards = [refCard, tgtCard];
+    const cards = [$('#referenceCard'), $('#targetCard')];
 
-    btn.addEventListener('click', () => {
-      if (AppState.isAnalyzing) return;
-      AppState.isAnalyzing = true;
+    btn.addEventListener('click', async () => {
+      if (session.isAnalyzing) return;
+      if (!session.audio.reference || !session.audio.target) {
+        const missing = !session.audio.reference && !session.audio.target ? 'LOAD VOCALS' : !session.audio.reference ? 'LOAD REF' : 'LOAD TARGET';
+        btnText.textContent = missing;
+        announce('Load a reference vocal and your target vocal first (audio must be re-loaded after a page refresh).');
+        setTimeout(() => { btnText.textContent = 'MATCH'; }, 1400);
+        return;
+      }
+      session.isAnalyzing = true;
       btn.disabled = true;
-
       btn.classList.add('analyzing');
       btnText.textContent = 'MATCHING';
       progress.style.width = '0%';
       cards.forEach((c) => c.classList.add('analyzing'));
-      spectra.forEach((s) => s.setAnalyzing(true));
+      Object.values(ui.spectra).forEach((s) => s.setAnalyzing(true));
 
-      let p = 0;
-      const interval = setInterval(() => {
-        p += Math.random() * 12 + 5;
-        if (p >= 100) {
-          p = 100;
-          progress.style.width = '100%';
-          clearInterval(interval);
-          AppState.analyzingTimer = null;
+      const prevParams = store.getAll();
+      let res = null, error = null;
+      try {
+        res = await VM.match.runMatch(session.audio.reference, session.audio.target, prevParams, {
+          locks: store.lockedIds(),
+          intensity: store.get('global.intensity'),
+          onProgress: (f) => { progress.style.width = `${Math.round(f * 100)}%`; },
+        });
+      } catch (e) { error = e; console.warn('[VocalMatcher] match failed:', e); }
 
-          setTimeout(() => {
-            btn.classList.remove('analyzing');
-            btn.classList.add('complete');
-            btnText.textContent = 'MATCH';
-            cards.forEach((c) => {
-              c.classList.remove('analyzing');
-              c.classList.add('pulse-success');
-              setTimeout(() => c.classList.remove('pulse-success'), 750);
-            });
-            spectra.forEach((s) => s.setAnalyzing(false));
-            setTimeout(() => {
-              btn.classList.remove('complete');
-              progress.style.width = '0%';
-            }, 850);
-
-            refreshStats(Math.random());
-            AppState.isAnalyzing = false;
-            btn.disabled = false;
-
-            const live = $('#liveRegion');
-            if (live) live.textContent = 'Match complete. Parameters updated.';
-          }, 260);
+      if (res) {
+        const r = store.setMany(res.params, { respectLocks: true, source: 'match' });
+        store.addMatch({
+          ref: session.names.reference, target: session.names.target,
+          before: res.before.score, after: res.after.score, parts: res.after.parts,
+          intensity: res.info.intensity, keyApplied: res.keyApplied,
+          keyEstimate: res.keyEstimate ? { key: res.keyEstimate.key, scale: res.keyEstimate.scale, confidence: res.keyEstimate.confidence } : null,
+          prevParams, params: store.getAll(), skippedLocked: r.skippedLocked,
+        });
+        session.lastMatch = res;
+      }
+      progress.style.width = '100%';
+      setTimeout(() => {
+        btn.classList.remove('analyzing');
+        btn.classList.add('complete');
+        btnText.textContent = 'MATCH';
+        cards.forEach((c) => {
+          c.classList.remove('analyzing');
+          c.classList.add('pulse-success');
+          setTimeout(() => c.classList.remove('pulse-success'), 750);
+        });
+        Object.values(ui.spectra).forEach((s) => s.setAnalyzing(false));
+        setTimeout(() => { btn.classList.remove('complete'); progress.style.width = '0%'; }, 850);
+        session.isAnalyzing = false;
+        btn.disabled = false;
+        if (res) {
+          const key = res.keyApplied ? ` Key set to ${res.keyEstimate.key} ${res.keyEstimate.scale} (estimate).`
+            : res.keyEstimate && res.keyEstimate.key ? ` Key not changed (estimate ${res.keyEstimate.key} ${res.keyEstimate.scale}, confidence ${Math.round(res.keyEstimate.confidence * 100)}% — too low).` : '';
+          btn.title = `Match Quality ${res.after.score}% (was ${res.before.score}%) — measured on your vocal rendered through the chain. Tonal ${res.after.parts.tonal}%, centroid ${res.after.parts.centroid}%, sibilance ${res.after.parts.sibilance}%, crest ${res.after.parts.crest}%, dynamics ${res.after.parts.dynamics}%, loudness ${res.after.parts.loudness}%. Pitch, formant and Auto-Tune are not rendered.`;
+          announce(`Match complete. Match Quality ${res.after.score}% (before ${res.before.score}%).${key}`);
         } else {
-          progress.style.width = `${p}%`;
+          announce(`Match failed: ${error && error.message ? error.message : 'unknown error'}`);
         }
-      }, 90);
-      AppState.analyzingTimer = interval;
+      }, 260);
     });
   }
 
   /* ==========================================================
-     LOAD BUTTONS
+     PRESET MENU (Factory / Underground / User)
      ========================================================== */
-  function initLoadButtons(spectraMap) {
-    $$('[data-load]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const which = btn.dataset.load;
-        const card = which === 'reference' ? $('#referenceCard') : $('#targetCard');
-        const spec = spectraMap[which];
-        card.classList.add('analyzing');
-        spec.setAnalyzing(true);
-
-        setTimeout(() => {
-          card.classList.remove('analyzing');
-          card.classList.add('pulse-success');
-          spec.setAnalyzing(false);
-          spec.burst();
-          setTimeout(() => card.classList.remove('pulse-success'), 750);
-
-          const stats = SimulatedAudio.generateStats();
-          const prefix = which === 'reference' ? 'ref' : 'target';
-          animateStat($(`[data-stat="rms-${prefix}"]`),   parseFloat($(`[data-stat="rms-${prefix}"]`).textContent),   stats.rms,   { unit: ' dB' });
-          animateStat($(`[data-stat="crest-${prefix}"]`), parseFloat($(`[data-stat="crest-${prefix}"]`).textContent), stats.crest, { unit: '' });
-          animateStat($(`[data-stat="lufs-${prefix}"]`),  parseFloat($(`[data-stat="lufs-${prefix}"]`).textContent),  stats.lufs,  { unit: '' });
-        }, 900);
-      });
-    });
+  function presetTag(p) {
+    if (!p.params['autotune.on']) return p.params['shifter.on'] && p.params['shifter.pitch'] ? `${p.params['shifter.pitch'] > 0 ? '+' : ''}${p.params['shifter.pitch']} st` : 'No tune';
+    return 'Any key';
   }
-
-  /* ==========================================================
-     PRESET MENU (with categories + full apply)
-     ========================================================== */
-  function initPresetMenu() {
-    const btn = $('#presetBtn');
-    const label = $('#presetLabel');
-
-    const menu = document.createElement('div');
-    menu.className = 'preset-menu';
-    menu.setAttribute('role', 'listbox');
-
-    // Group presets by category
-    const categories = {};
-    PRESETS.forEach((p) => {
-      if (!categories[p.category]) categories[p.category] = [];
-      categories[p.category].push(p);
-    });
-
-    const current = label.textContent.trim();
-
-    Object.entries(categories).forEach(([cat, items]) => {
+  function buildPresetMenu() {
+    const menu = ui.presetMenu;
+    menu.innerHTML = '';
+    const groups = {};
+    VM.presets.list().forEach((p) => { (groups[p.category] = groups[p.category] || []).push(p); });
+    const user = store.userPresets;
+    if (user.length) groups.User = user;
+    const activeId = store.preset.id;
+    Object.entries(groups).forEach(([cat, items]) => {
       const catEl = document.createElement('div');
       catEl.className = 'preset-category';
       catEl.textContent = cat;
       menu.appendChild(catEl);
-
       items.forEach((preset) => {
         const item = document.createElement('button');
         item.type = 'button';
         item.className = 'preset-menu-item';
-        if (preset.name === current) item.classList.add('is-active');
+        if (preset.id === activeId || (activeId && activeId.split(':')[0] === preset.id)) item.classList.add('is-active');
         item.setAttribute('role', 'option');
+        item.title = [preset.identity, preset.description, preset.limitations ? 'Limitations: ' + preset.limitations : ''].filter(Boolean).join('\n');
         item.innerHTML = `
-          <span class="preset-name">${preset.name}</span>
-          <span class="preset-key">${preset.key} ${preset.scale}</span>
+          <span class="preset-name">${escapeHtml(preset.name)}</span>
+          <span class="preset-key">${presetTag(preset)}</span>
         `;
         item.addEventListener('click', () => {
-          applyPreset(preset);
-          label.textContent = preset.name;
-          $$('.preset-menu-item', menu).forEach((i) => i.classList.remove('is-active'));
-          item.classList.add('is-active');
+          applyPreset(preset.id);
           menu.classList.remove('is-open');
-          btn.setAttribute('aria-expanded', 'false');
+          $('#presetBtn').setAttribute('aria-expanded', 'false');
         });
         menu.appendChild(item);
       });
     });
-
+  }
+  function initPresetMenu() {
+    const btn = $('#presetBtn');
+    const menu = document.createElement('div');
+    menu.className = 'preset-menu';
+    menu.setAttribute('role', 'listbox');
+    ui.presetMenu = menu;
+    buildPresetMenu();
     $('#app').appendChild(menu);
-
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (!menu.classList.contains('is-open')) buildPresetMenu();
       const open = menu.classList.toggle('is-open');
       btn.setAttribute('aria-expanded', String(open));
     });
-
     document.addEventListener('click', (e) => {
       if (!menu.contains(e.target) && e.target !== btn) {
         menu.classList.remove('is-open');
@@ -1531,130 +1214,117 @@
       }
     });
   }
+  function escapeHtml(s) { return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
   /* ==========================================================
-     APPLY PRESET
+     APPLY PRESET (id, v2 object or legacy v1 object). Locked params are kept.
      ========================================================== */
-  function applyPreset(preset) {
-    AppState.activePreset = preset.name;
-
-    // Apply module values + bypasses
-    Object.entries(preset.modules).forEach(([id, state]) => {
-      const mod = AppState.modules[id];
-      if (!mod) return;
-      mod.knob.setValue(state.value);
-      const isBypassed = mod.card.classList.contains('bypassed');
-      if (isBypassed !== state.bypassed) {
-        mod.card.classList.toggle('bypassed', state.bypassed);
-        $('.module-bypass', mod.card).setAttribute('aria-checked', String(!state.bypassed));
-      }
-    });
-
-    // Apply key/scale
-    const auto = AppState.modules['autotune'];
-    if (auto && auto.keySel && preset.key) {
-      auto.keySel.value = preset.key;
-      auto.key = preset.key;
-    }
-    if (auto && auto.scaleSel && preset.scale) {
-      auto.scaleSel.value = preset.scale;
-      auto.scale = preset.scale;
-    }
-
-    // Apply 8-bit toggle
-    const shifter = AppState.modules['shifter'];
-    if (shifter && shifter.bitToggle && typeof preset.bitMode === 'boolean') {
-      shifter.bitToggle.classList.toggle('is-on', preset.bitMode);
-      shifter.bitToggle.setAttribute('aria-checked', String(preset.bitMode));
-      shifter.bitMode = preset.bitMode;
-    }
-
-    // Apply drawer values
-    AppState.drawerValues = { ...preset.drawers };
-
-    // Refresh drawer if open
-    if (activeDrawer && activeDrawerModuleId) {
-      const spec = MODULE_SPECS.find((m) => m.id === activeDrawerModuleId);
-      if (spec) {
-        const body = $('.drawer-body', activeDrawer);
-        if (body) {
-          body.innerHTML = '';
-          spec.drawer.forEach((d) => {
-            const persisted = AppState.drawerValues[d.id];
-            const initialValue = typeof persisted === 'number' ? persisted : d.value;
-            const wrap = document.createElement('div');
-            wrap.className = 'drawer-knob';
-            wrap.innerHTML = `
-              <div class="vmknob" data-drawer-knob></div>
-              <div class="drawer-knob-label">${d.name}</div>
-              <div class="drawer-knob-value"></div>
-            `;
-            const knobEl = $('[data-drawer-knob]', wrap);
-            const valueEl = $('.drawer-knob-value', wrap);
-            const knob = new VMKnob(knobEl, {
-              ...d,
-              value: initialValue,
-              onChange: (v) => {
-                AppState.drawerValues[d.id] = v;
-                valueEl.textContent = d.format(v);
-              },
-            });
-            valueEl.textContent = d.format(knob.getValue());
-            body.appendChild(wrap);
-          });
-        }
-      }
-    }
-
-    // Visual flash
-    const app = $('#app');
-    app.animate(
+  function applyPreset(presetOrId, opts) {
+    const p = presetOrId && presetOrId.modules ? VM.store.migrateLegacyPreset(presetOrId) : presetOrId;
+    const res = store.loadPreset(p, opts);
+    $('#app').animate(
       [{ filter: 'brightness(1)' }, { filter: 'brightness(1.08)' }, { filter: 'brightness(1)' }],
       { duration: 260, easing: 'ease-out' }
     );
+    const locked = res.skippedLocked.length ? ` ${res.skippedLocked.length} locked parameter(s) kept.` : '';
+    announce(`Preset loaded: ${store.preset.name}.${locked}`);
+    return res;
+  }
 
+  /* ==========================================================
+     RENDER FROM STORE
+     ========================================================== */
+  function syncAll() {
+    MODULE_SPECS.forEach((s) => syncModule(s.id));
+    syncDrawer();
+    renderIntensity();
+    renderAB();
+    $('#presetLabel').textContent = store.preset.name + (store.preset.dirty ? ' *' : '');
+  }
+  let syncQueued = false;
+  function queueSync() {
+    if (syncQueued) return;
+    syncQueued = true;
+    requestAnimationFrame(() => { syncQueued = false; syncAll(); });
+  }
+
+  function announce(msg) {
     const live = $('#liveRegion');
-    if (live) live.textContent = `Preset loaded: ${preset.name}`;
+    if (live) live.textContent = msg;
+  }
+
+  /* ==========================================================
+     KEYBOARD: Esc closes drawer, Ctrl/Cmd+Z undo, Ctrl/Cmd+Shift+Z or Ctrl+Y redo
+     ========================================================== */
+  function initKeyboard() {
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { closeDrawer(); return; }
+      const tag = (e.target && e.target.tagName) || '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const mod = e.metaKey || e.ctrlKey;
+      if (!mod) return;
+      const k = e.key.toLowerCase();
+      if (k === 'z' && !e.shiftKey) { e.preventDefault(); if (store.undo()) announce('Undo'); }
+      else if ((k === 'z' && e.shiftKey) || k === 'y') { e.preventDefault(); if (store.redo()) announce('Redo'); }
+    });
   }
 
   /* ==========================================================
      INIT
      ========================================================== */
   function init() {
+    const restored = store.loadFromStorage();
+    if (!restored) {
+      store.loadPreset('default-match');
+      store.storeSlot('A');
+      store.flush();
+    }
+
     const row = $('#moduleRow');
-    MODULE_SPECS.forEach((spec) => {
-      row.appendChild(buildModuleCard(spec));
-    });
+    MODULE_SPECS.forEach((spec) => row.appendChild(buildModuleCard(spec)));
 
-    const refCanvas = $('[data-canvas="reference"]');
-    const tgtCanvas = $('[data-canvas="target"]');
-    const refSpectrum = new SpectrumRenderer(refCanvas, {
-      color: '#2E8BFF',
-      glow: 'rgba(46,139,255,.55)',
-    });
-    const tgtSpectrum = new SpectrumRenderer(tgtCanvas, {
-      color: '#7C5CFF',
-      glow: 'rgba(124,92,255,.55)',
-    });
-
-    refSpectrum.burst();
-    tgtSpectrum.burst();
+    ui.spectra.reference = new SpectrumRenderer($('[data-canvas="reference"]'), { color: '#2E8BFF', glow: 'rgba(46,139,255,.55)' });
+    ui.spectra.target = new SpectrumRenderer($('[data-canvas="target"]'), { color: '#7C5CFF', glow: 'rgba(124,92,255,.55)' });
+    ui.spectra.reference.burst();
+    ui.spectra.target.burst();
 
     initIntensitySlider();
     initABToggle();
-    initMatchFlow([refSpectrum, tgtSpectrum]);
-    initLoadButtons({ reference: refSpectrum, target: tgtSpectrum });
+    initMatchFlow();
+    initLoadButtons();
     initPresetMenu();
+    initKeyboard();
+    restoreAnalysis();
 
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') closeDrawer();
+    store.subscribe((type) => {
+      if (type === 'change' || type === 'activeSlot') queueSync();
+      if (type === 'userPresets' || type === 'favorites') buildPresetMenu();
     });
+    syncAll();
 
+    window.addEventListener('pagehide', () => store.flush());
+    window.addEventListener('beforeunload', () => store.flush());
+
+    /* Public API for features without visible controls (locks, C/D + named snapshots, variants,
+       favorites, user presets, copy/paste, bypass, history). See docs/STATE-ARCHITECTURE.md. */
+    const api = {
+      store, presets: VM.presets, params: P,
+      applyPreset, loadFile, session,
+      loadVariant: (id, variant) => applyPreset(VM.presets.get(id, variant)),
+      undo: () => store.undo(), redo: () => store.redo(),
+      lock: (id) => store.lock(id), unlock: (id) => store.unlock(id),
+      snapshot: (slot) => store.storeSlot(slot), recall: (slot) => store.recallSlot(slot),
+      bypass: (on) => store.setBypass(on),
+    };
+    VM.app = api;
+    // Backward-compatible handle from the original prototype.
     window.__VOCAL_MATCHER__ = {
-      AppState,
-      spectra: { reference: refSpectrum, target: tgtSpectrum },
-      presets: PRESETS,
+      store, spectra: ui.spectra,
+      presets: VM.presets.list(),
       applyPreset,
+      get AppState() { // read-only compatibility view
+        return { intensity: store.get('global.intensity') / 100, activeAB: store.activeSlot.toLowerCase(), activePreset: store.preset.name, isAnalyzing: session.isAnalyzing };
+      },
     };
   }
 
