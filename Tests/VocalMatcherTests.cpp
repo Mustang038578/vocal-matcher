@@ -6,6 +6,7 @@
 //   --bench             CPU cost with every module on
 //   --match REF IN [OUT.wav] [intensity]   one-click match between two audio files
 //   --vocal FILE        shifter / Auto-Tune accuracy on a real recorded vocal
+//   --pitchreport [FILE] detailed pitch-engine measurements (no pass/fail)
 //   --all DIR [VOCAL]   everything except --match
 #include <juce_audio_formats/juce_audio_formats.h>
 #include "dsp/Engine.h"
@@ -462,6 +463,159 @@ static void testRealVocal (const std::string& file)
     check (b < 0.6 * a, "Auto-Tune (hard, chromatic) on a real vocal: median distance from the note grid " + std::to_string (a) + " -> " + std::to_string (b) + " ct");
 }
 
+
+// ---------------------------------------------------------------------------------------------
+// --pitchreport FILE : detailed measurements (no pass/fail) used while tuning the pitch engine.
+struct Track { std::vector<double> hz; std::vector<double> clar; double hop = 0; };
+
+static Track fineTrack (const std::vector<float>& y, double fs, double hopSec = 0.005)
+{
+    // full-rate YIN, 30 ms window, threshold 0.1; hz = 0 where not clearly periodic
+    Track t;
+    t.hop = hopSec;
+    const int W = (int) std::lround (0.030 * fs), tMax = (int) std::ceil (fs / 70.0), tMin = (int) std::floor (fs / 1000.0);
+    const int hop = (int) std::lround (hopSec * fs);
+    std::vector<double> d ((size_t) tMax + 2), c ((size_t) tMax + 2);
+    for (size_t st = 0; st + (size_t) (W + tMax + 1) < y.size(); st += (size_t) hop)
+    {
+        const float* f = y.data() + st;
+        double e = 0;
+        for (int i = 0; i < W; ++i) e += (double) f[i] * f[i];
+        double hz = 0, cl = 0;
+        if (e / W > 1e-6)
+        {
+            for (int tau = 1; tau <= tMax; ++tau)
+            {
+                double s = 0;
+                for (int i = 0; i < W; ++i) { const double df = (double) f[i] - f[i + tau]; s += df * df; }
+                d[(size_t) tau] = s;
+            }
+            double run = 0;
+            c[0] = 1;
+            for (int tau = 1; tau <= tMax; ++tau) { run += d[(size_t) tau]; c[(size_t) tau] = run > 0 ? d[(size_t) tau] * tau / run : 1; }
+            int best = -1;
+            for (int tau = tMin; tau <= tMax; ++tau)
+                if (c[(size_t) tau] < 0.1) { while (tau + 1 <= tMax && c[(size_t) tau + 1] < c[(size_t) tau]) ++tau; best = tau; break; }
+            if (best > 1 && best < tMax)
+            {
+                const double a = c[(size_t) best - 1], b = c[(size_t) best], cc = c[(size_t) best + 1];
+                const double den = a + cc - 2 * b;
+                hz = fs / (best + (den != 0 ? 0.5 * (a - cc) / den : 0));
+                cl = 1 - b;
+            }
+        }
+        t.hz.push_back (hz);
+        t.clar.push_back (cl);
+    }
+    return t;
+}
+
+static double pct (std::vector<double> v, double q)
+{
+    if (v.empty()) return std::nan ("");
+    std::sort (v.begin(), v.end());
+    return v[(size_t) std::lround (q * (double) (v.size() - 1))];
+}
+
+// Count of 1 ms windows where the output's >5 kHz energy jumps 12 dB above the input's (aligned) and above -70 dBFS.
+static int clickCount (const std::vector<float>& x, const std::vector<float>& y, double fs, int lat)
+{
+    Biquad hx1 = Biquad::make (BqType::hp, fs, 5000, 0, 0.707), hx2 = hx1, hy1 = hx1, hy2 = hx1;
+    const int w = (int) (0.001 * fs);
+    int clicks = 0;
+    double ex = 0, ey = 0;
+    int k = 0;
+    for (size_t i = 0; i + (size_t) lat < y.size(); ++i)
+    {
+        const double a = hx2.tick (hx1.tick (x[i])), b = hy2.tick (hy1.tick (y[i + (size_t) lat]));
+        ex += a * a; ey += b * b;
+        if (++k == w)
+        {
+            if (ey / w > 1e-7 && ey > 16 * ex) ++clicks;
+            ex = ey = 0; k = 0;
+        }
+    }
+    return clicks;
+}
+
+static void pitchReport (const std::string& file)
+{
+    AudioData d;
+    std::vector<std::pair<std::string, std::vector<float>>> inputs;
+    double fs = 48000;
+    if (! file.empty() && loadAudio (juce::File (file), d))
+    {
+        fs = d.sampleRate;
+        inputs.push_back ({ "real vocal", std::vector<float> (d.channels[0].begin(), d.channels[0].begin() + (long) std::min (d.length(), (size_t) (30 * fs))) });
+    }
+    // synthetic: 196 Hz +- 60 ct vibrato at 5.5 Hz, slow drift, glide between notes
+    inputs.push_back ({ "synthetic vibrato", synthVoice (fs, 4.0, [] (double t) { return 196.0 * std::pow (2.0, (60 * std::sin (2 * kPi * 5.5 * t) + 30 * std::sin (2 * kPi * 0.3 * t)) / 1200.0); }) });
+    inputs.push_back ({ "synthetic low male 95 Hz", synthVoice (fs, 3.0, [] (double t) { return 95.0 * std::pow (2.0, 35 * std::sin (2 * kPi * 0.7 * t) / 1200.0); }, 600) });
+    inputs.push_back ({ "synthetic high 620 Hz", synthVoice (fs, 3.0, [] (double t) { return 620.0 * std::pow (2.0, 35 * std::sin (2 * kPi * 0.7 * t) / 1200.0); }, 1100) });
+
+    ParamSet base = defaultParams();
+    base[eq_on] = 0; base[deess_on] = 0; base[comp_on] = 0; base[sat_on] = 0; base[global_ceiling] = 0;
+    Engine probe;
+    probe.prepare (fs, 512);
+    const int lat = probe.getLatencySamples();
+    for (auto& [name, x] : inputs)
+    {
+        std::cout << "\n== " << name << " (" << x.size() / fs << " s @ " << fs << ")\n";
+        const Track tx = fineTrack (x, fs);
+        // Auto-Tune hard chromatic: distance from grid per frame
+        for (double retune : { 0.0, 25.0 })
+        {
+            ParamSet p = base;
+            p[autotune_on] = 1; p[autotune_retune] = (float) retune; p[autotune_humanize] = 0; p[autotune_scale] = 2;
+            const auto y = runEngine (x, fs, p);
+            std::vector<float> ya (y.begin() + lat, y.end());
+            const Track ty = fineTrack (ya, fs);
+            std::vector<double> dIn, dOut, jit;
+            double prev = 0;
+            for (size_t i = 0; i < std::min (tx.hz.size(), ty.hz.size()); ++i)
+            {
+                if (tx.hz[i] <= 0 || ty.hz[i] <= 0) { prev = 0; continue; }
+                const double mi = 69 + 12 * std::log2 (tx.hz[i] / 440), mo = 69 + 12 * std::log2 (ty.hz[i] / 440);
+                dIn.push_back (100 * std::abs (mi - std::round (mi)));
+                dOut.push_back (100 * std::abs (mo - std::round (mo)));
+                if (prev > 0 && std::abs (mo - prev) < 0.5) jit.push_back (100 * std::abs (mo - prev));
+                prev = mo;
+            }
+            std::cout << "  autotune retune " << retune << " ms: grid dist in med " << pct (dIn, 0.5) << " / out med " << pct (dOut, 0.5)
+                      << " p90 " << pct (dOut, 0.9) << " p99 " << pct (dOut, 0.99) << " ct; frame jitter med " << pct (jit, 0.5) << " p95 " << pct (jit, 0.95)
+                      << "; voiced frames " << dOut.size() << "/" << tx.hz.size() << "; clicks " << clickCount (x, y, fs, lat) << "\n";
+        }
+        for (double st : { -12.0, -7.0, -3.0, 3.0, 7.0, 12.0 })
+        {
+            ParamSet p = base;
+            p[shifter_on] = 1; p[shifter_pitch] = (float) st;
+            const auto y = runEngine (x, fs, p);
+            std::vector<float> ya (y.begin() + lat, y.end());
+            const Track ty = fineTrack (ya, fs);
+            std::vector<double> err;
+            for (size_t i = 0; i < std::min (tx.hz.size(), ty.hz.size()); ++i)
+                if (tx.hz[i] > 0 && ty.hz[i] > 0)
+                {
+                    double e = 1200 * std::log2 (ty.hz[i] / tx.hz[i]) - st * 100;
+                    // the measurement may pick an octave of the true pitch
+                    if (std::abs (e - 1200) < 100) e -= 1200; else if (std::abs (e + 1200) < 100) e += 1200;
+                    err.push_back (std::abs (e));
+                }
+            std::cout << "  shifter " << st << " st: |error| med " << pct (err, 0.5) << " p90 " << pct (err, 0.9) << " ct over " << err.size()
+                      << " frames; clicks " << clickCount (x, y, fs, lat) << "\n";
+        }
+        {
+            ParamSet p = base;
+            p[shifter_on] = 1; p[shifter_formant] = 0.001f;
+            const auto y = runEngine (x, fs, p);
+            int k = 0;
+            double se = 0, sx = 0;
+            for (size_t i = 0; i + (size_t) lat < x.size(); ++i) { const double e = y[i + (size_t) lat] - x[i]; se += e * e; sx += (double) x[i] * x[i]; ++k; }
+            std::cout << "  engine on, no shift: residual vs dry " << 10 * std::log10 (se / std::max (1e-20, sx)) << " dB; clicks " << clickCount (x, y, fs, lat) << "\n";
+        }
+    }
+}
+
 static int doMatch (const std::string& refPath, const std::string& inPath, const std::string& outPath, double intensity)
 {
     AudioData ref, in;
@@ -505,6 +659,7 @@ int main (int argc, char** argv)
     if (a[0] == "--presets") testPresets();
     if (a[0] == "--bench") bench();
     if (a[0] == "--vocal" && a.size() > 1) testRealVocal (a[1]);
+    if (a[0] == "--pitchreport") { pitchReport (a.size() > 1 ? a[1] : ""); return 0; }
     if (a[0] == "--all" && a.size() > 1)
     {
         testParity (a[1]); testPitch(); testRealtime(); testPresets(); bench();

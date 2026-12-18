@@ -1,0 +1,56 @@
+VOCAL MATCHER 2 - INSTALL ON WINDOWS (Windows 10 or 11, 64-bit)
+===============================================================
+
+This folder contains:
+  Vocal Matcher.vst3   -> VST3 plug-in folder (FL Studio, Ableton Live, Cubase, Studio One, Reaper, Bitwig ...)
+  Vocal Matcher.exe    -> standalone app (optional, for trying it without a DAW)
+  OFL-*.txt            -> licences of the embedded fonts
+
+1. Copy the whole "Vocal Matcher.vst3" folder to:
+     C:\Program Files\Common Files\VST3\
+   (Windows asks for administrator permission - click Continue.) If an older Vocal Matcher is there,
+   replace it.
+
+2. Restart your DAW and rescan plug-ins.
+     FL Studio: Options > Manage plugins > Find more plugins.
+     Ableton Live: Settings > Plug-ins > turn on "Use VST3 Plug-in System Folders" > Rescan.
+     Reaper: Options > Preferences > Plug-ins > VST > Re-scan.
+   It appears under manufacturer "VocalMatcher", name "Vocal Matcher".
+
+3. The files are not code-signed. If Windows SmartScreen warns when you open Vocal Matcher.exe, click
+   "More info" > "Run anyway". The VST3 plug-in is loaded by your DAW and is not affected by SmartScreen.
+   No Visual C++ redistributable is needed.
+
+There is no Audio Unit version on Windows (Audio Units are a macOS format).
+
+QUICK START
+-----------
+1. Put Vocal Matcher on your vocal track (mono or stereo).
+2. REFERENCE VOCAL: click Load (or drop a file on the card) and pick a vocal you want to sound like.
+   An isolated vocal / a-cappella works best (WAV, AIFF, FLAC, MP3; 10 s or more; the first 60 s are used).
+3. YOUR VOCAL: click Load and pick your dry vocal, or click Learn, play 10-60 s of your vocal track,
+   then click Stop.
+4. Press MATCH. It sets every unlocked module, renders your vocal through the chain several times and
+   shows the Match Quality (0-100) with six part scores. It takes a few seconds.
+5. Use MATCH INTENSITY to blend between your settings before the match (0 %) and the full match (100 %).
+   Undo (Ctrl+Z) takes the whole match back.
+
+OR START FROM A PRESET
+----------------------
+Click the preset name at the top: 26 presets (Factory, Underground, Westwood), each in Natural / Medium /
+Aggressive. The (i) button shows what the preset is for and its limitations. Presets never change Key and
+Scale: set those for your song on the AUTO-TUNE card (or let Match estimate them).
+
+GOOD TO KNOW
+------------
+- VOICE / SPACE switch between the two rows of modules. Click a card (or its arrow) for all its settings.
+- Knobs: drag (Shift = fine), double-click = reset, right-click = type a value / lock the parameter.
+- Lock a module (padlock in its detail panel or right-click the card) so presets and Match leave it alone.
+- A / B / C / D hold four complete settings to compare; right-click a letter to copy the current one there.
+- Ctrl+Z undo, Ctrl+Shift+Z or Ctrl+Y redo, Esc closes panels.
+- Gear menu: save / save as / delete / import / export user presets, show the preset folder,
+  lock/unlock all, window size. User presets are stored in
+  %APPDATA%\VocalMatcher\Presets (as .vmpreset files, the same format as on macOS).
+- The power button bypasses everything; the latency (25 ms, compensated by your DAW) stays the same.
+- Everything - settings, loaded vocals' analysis, last match, slots, locks - is saved with your project.
+  If a vocal file has moved, load it again before pressing Match.

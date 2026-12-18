@@ -4,6 +4,13 @@ project(VocalMatcher VERSION 2.0.0)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+if(MSVC)
+    # Static C++ runtime: the plug-in works without installing the Visual C++ redistributable.
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    # Sources and generated tables are UTF-8; /bigobj for the large generated preset table.
+    add_compile_options(/utf-8 /bigobj /MP)
+endif()
+
 # Use a local JUCE checkout if present, otherwise download the pinned version.
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/JUCE/CMakeLists.txt")
     add_subdirectory(JUCE)

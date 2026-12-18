@@ -110,6 +110,86 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "${GITHUB_REF_NAME}" dist/VocalMatcher-macOS.zip --title "Vocal Matcher ${GITHUB_REF_NAME}" --generate-notes || gh release upload "${GITHUB_REF_NAME}" dist/VocalMatcher-macOS.zip --clobber
 
+  windows:
+    name: Windows (x64, VST3 + Standalone)
+    runs-on: windows-2022
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - name: Generated tables match the prototype (params.js / presets.js)
+        run: node tools/gen-cpp-tables.js --check
+
+      - name: Configure (Visual Studio 2022, x64)
+        run: cmake -B build -G "Visual Studio 17 2022" -A x64
+
+      - name: Build VST3, Standalone and the test tools
+        run: >
+          cmake --build build --config Release --parallel 4
+          --target VocalMatcher_VST3 VocalMatcher_Standalone VocalMatcherTests VocalMatcherAppTests
+
+      - name: DSP tests (parity with the prototype, pitch engine, real-time safety, presets, CPU)
+        run: |
+          node Tests/parity/js-render.js build/parity
+          build/VocalMatcherTests_artefacts/Release/VocalMatcherTests.exe --all build/parity test-audio/my_vocal.flac
+
+      - name: Match test on the bundled vocals
+        run: |
+          build/VocalMatcherTests_artefacts/Release/VocalMatcherTests.exe --match test-audio/reference.flac test-audio/my_vocal.flac
+          build/VocalMatcherTests_artefacts/Release/VocalMatcherTests.exe --match test-audio/reference_samevoice.flac test-audio/my_vocal.flac
+
+      - name: Plug-in self-test (presets, locks, undo, slots, user presets, state, bypass, Match)
+        run: |
+          mkdir -p "$RUNNER_TEMP/appdata"
+          APPDATA="$(cygpath -w "$RUNNER_TEMP/appdata")" build/VocalMatcherAppTests_artefacts/Release/VocalMatcherAppTests.exe \
+            --selftest "$(cygpath -w "$PWD/test-audio/reference.flac")" "$(cygpath -w "$PWD/test-audio/my_vocal.flac")"
+
+      - name: Editor screenshots
+        run: |
+          APPDATA="$(cygpath -w "$RUNNER_TEMP/appdata")" build/VocalMatcherAppTests_artefacts/Release/VocalMatcherAppTests.exe \
+            --snapshot "$(cygpath -w "$PWD/dist/screenshots")" "$(cygpath -w "$PWD/test-audio/reference.flac")" "$(cygpath -w "$PWD/test-audio/my_vocal.flac")"
+
+      - name: Validate VST3 with pluginval (strictness 10)
+        run: |
+          curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip
+          unzip -q pluginval.zip
+          APPDATA="$(cygpath -w "$RUNNER_TEMP/appdata")" ./pluginval.exe --strictness-level 10 --validate-in-process --timeout-ms 600000 \
+            --validate "build/VocalMatcher_artefacts/Release/VST3/Vocal Matcher.vst3"
+
+      - name: Package
+        run: |
+          A="build/VocalMatcher_artefacts/Release"
+          mkdir -p dist/VocalMatcher-Windows
+          cp -R "$A/VST3/Vocal Matcher.vst3" dist/VocalMatcher-Windows/
+          cp "$A/Standalone/Vocal Matcher.exe" dist/VocalMatcher-Windows/
+          cp INSTALL-windows.txt Resources/fonts/OFL-Inter.txt Resources/fonts/OFL-JetBrainsMono.txt dist/VocalMatcher-Windows/
+          cd dist && 7z a -tzip VocalMatcher-Windows.zip VocalMatcher-Windows > /dev/null
+
+      - name: Upload build
+        uses: actions/upload-artifact@v5
+        with:
+          name: VocalMatcher-Windows
+          path: dist/VocalMatcher-Windows.zip
+
+      - name: Upload screenshots
+        uses: actions/upload-artifact@v5
+        with:
+          name: VocalMatcher-screenshots-Windows
+          path: dist/screenshots
+
+      - name: Attach to GitHub Release (only for v* tags)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${GITHUB_REF_NAME}" dist/VocalMatcher-Windows.zip --title "Vocal Matcher ${GITHUB_REF_NAME}" --generate-notes || gh release upload "${GITHUB_REF_NAME}" dist/VocalMatcher-Windows.zip --clobber
+
   linux:
     name: Linux (VST3 + tests)
     runs-on: ubuntu-24.04
