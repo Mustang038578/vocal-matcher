@@ -103,6 +103,7 @@ void Engine::prepare (double sampleRate, int maxBlockSize)
 
     gtDet = std::exp (-1.0 / (0.010 * fs));
     gtAtk = std::exp (-1.0 / (0.001 * fs));
+    gtRise = std::exp (-1.0 / (0.001 * fs));
     gtHoldLen = (int) std::lround (0.030 * fs);
     gtSc = Biquad::make (BqType::hp, fs, 100, 0, 0.707);
     snapped = false;
@@ -364,13 +365,13 @@ void Engine::processChunk (float* const* ch, int numCh, int start, int n, double
         }
         double x = mono[(size_t) i];
 
-        // Noise gate / expander: power envelope (fast rise, 10 ms fall) of a 100 Hz high-passed side-chain,
+        // Noise gate / expander: power envelope (1 ms rise, 10 ms fall) of a 100 Hz high-passed side-chain,
         // 4 dB hysteresis, 30 ms hold, 1 ms open; release = time to fall by the range; closed gain = -range dB.
         if (modMix[mGate] > 0)
         {
             const double sc = gtSc.tick (x);
             const double e = sc * sc;
-            gtLvl = e > gtLvl ? 0.9 * gtLvl + 0.1 * e : gtDet * gtLvl + (1 - gtDet) * e; // fast rise, 10 ms fall
+            gtLvl = e > gtLvl ? gtRise * gtLvl + (1 - gtRise) * e : gtDet * gtLvl + (1 - gtDet) * e; // 1 ms rise, 10 ms fall
             if (gtLvl > gtOpenLvl) { gtOpen = true; gtHold = gtHoldLen; }
             else if (gtLvl < gtCloseLvl)
             {

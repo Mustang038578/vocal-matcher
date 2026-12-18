@@ -256,33 +256,55 @@ std::vector<double> eqCurveDb (const ParamSet& p, double fs, const std::vector<d
     return out;
 }
 
-AudioData renderOffline (const AudioData& input, const ParamSet& params, double* peakDbOut, double* maxGrDbOut, bool prototypeCompat)
+namespace
+{
+AudioData renderImpl (const AudioData& input, const ParamSet& params, bool prototypeCompat, int block, RenderStats* st)
 {
     const size_t n = input.length();
     AudioData out;
     out.sampleRate = input.sampleRate;
     out.channels.assign (2, std::vector<float> (n, 0.0f));
     auto eng = std::make_unique<Engine>();
-    constexpr int kBlock = 1024;
     eng->setPrototypeCompat (prototypeCompat);
-    eng->prepare (input.sampleRate, kBlock);
+    eng->prepare (input.sampleRate, block);
     eng->snapParams (params.data());
     const int lat = eng->getLatencySamples();
-    std::vector<float> l (kBlock), r (kBlock);
+    std::vector<float> l ((size_t) block), r ((size_t) block);
     float* chp[2] = { l.data(), r.data() };
     const bool stereo = input.channels.size() > 1;
     double peak = 0, maxGr = 0;
-    for (size_t pos = 0; pos < n + (size_t) lat; pos += kBlock)
+    double sumC = 0, sumD = 0, sumG = 0, sumIdle = 0;
+    int act = 0, idle = 0;
+    const double thr = st != nullptr ? std::pow (10.0, st->activeThresholdDb / 10.0) : 0.0; // mean-square threshold
+    std::vector<double> inPow; // mean square of each block's input, to label the block when its output appears
+    for (size_t pos = 0; pos < n + (size_t) lat; pos += (size_t) block)
     {
-        const int len = (int) std::min ((size_t) kBlock, n + (size_t) lat - pos);
+        const int len = (int) std::min ((size_t) block, n + (size_t) lat - pos);
+        double ms = 0;
         for (int i = 0; i < len; ++i)
         {
             const size_t s = pos + (size_t) i;
             l[(size_t) i] = s < n ? input.channels[0][s] : 0.0f;
             r[(size_t) i] = s < n ? (stereo ? input.channels[1][s] : input.channels[0][s]) : 0.0f;
+            ms += 0.5 * ((double) l[(size_t) i] * l[(size_t) i] + (double) r[(size_t) i] * r[(size_t) i]);
         }
         eng->process (chp, 2, len, params.data());
         maxGr = std::max (maxGr, (double) eng->meters.compGrDb.load());
+        if (st != nullptr && pos < n)
+        {
+            // gain reduction reported now acts on input that entered the pitch look-ahead earlier,
+            // but the dynamics modules sit after it: label with the input that is leaving the pitch stage
+            inPow.push_back (ms / std::max (1, len));
+            const long long srcBlock = (long long) inPow.size() - 1 - (long long) (eng->pitch.getLatencySamples() / block);
+            if (srcBlock >= 0)
+            {
+                if (inPow[(size_t) srcBlock] > thr)
+                {
+                    sumC += eng->meters.compGrDb.load(); sumD += eng->meters.deessGrDb.load(); sumG += eng->meters.gateGrDb.load(); ++act;
+                }
+                else { sumIdle += eng->meters.gateGrDb.load(); ++idle; }
+            }
+        }
         for (int i = 0; i < len; ++i)
         {
             const long long o = (long long) (pos + (size_t) i) - lat;
@@ -292,9 +314,30 @@ AudioData renderOffline (const AudioData& input, const ParamSet& params, double*
             peak = std::max (peak, (double) std::max (std::abs (l[(size_t) i]), std::abs (r[(size_t) i])));
         }
     }
-    if (peakDbOut) *peakDbOut = linToDb (peak);
-    if (maxGrDbOut) *maxGrDbOut = maxGr;
+    if (st != nullptr)
+    {
+        st->peakDb = linToDb (peak);
+        st->maxCompGrDb = maxGr;
+        st->activeBlocks = act; st->idleBlocks = idle;
+        st->avgCompGrDb = act ? sumC / act : 0; st->avgDeessGrDb = act ? sumD / act : 0; st->avgGateGrDb = act ? sumG / act : 0;
+        st->idleGateGrDb = idle ? sumIdle / idle : 0;
+    }
     return out;
+}
+} // namespace
+
+AudioData renderOffline (const AudioData& input, const ParamSet& params, double* peakDbOut, double* maxGrDbOut, bool prototypeCompat)
+{
+    RenderStats st;
+    auto out = renderImpl (input, params, prototypeCompat, 1024, &st);
+    if (peakDbOut) *peakDbOut = st.peakDb;
+    if (maxGrDbOut) *maxGrDbOut = st.maxCompGrDb;
+    return out;
+}
+
+AudioData renderOffline (const AudioData& input, const ParamSet& params, RenderStats& stats)
+{
+    return renderImpl (input, params, false, 256, &stats);
 }
 
 MatchResult runMatch (const AudioData& refBuf, const AudioData& tgtBuf, const ParamSet& current, const LockSet& locks,

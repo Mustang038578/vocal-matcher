@@ -723,6 +723,8 @@ void VocalMatcherProcessor::stopLearning()
 void VocalMatcherProcessor::startMatch()
 {
     if (! canMatch()) return;
+    runningAutoMix = false;
+    comparingBefore = false;
     matching.store (true);
     abortMatch.store (false);
     progress.store (0.0f);
@@ -750,6 +752,7 @@ void VocalMatcherProcessor::startMatch()
             for (int i = 0; i < kNumParams; ++i)
                 if (res->params[(size_t) i] != current[(size_t) i] && ! locks.test ((size_t) i)) setOne (i, res->params[(size_t) i]);
             endEdit();
+            lastMatch = MatchInfo();
             lastMatch.valid = true;
             lastMatch.before = current;
             lastMatch.proposed = res->proposed;
@@ -767,10 +770,90 @@ void VocalMatcherProcessor::startMatch()
     });
 }
 
+void VocalMatcherProcessor::startAutoMix()
+{
+    if (! canAutoMix()) return;
+    runningAutoMix = true;
+    comparingBefore = false;
+    matching.store (true);
+    abortMatch.store (false);
+    progress.store (0.0f);
+    const ParamSet current = getParams();
+    const LockSet lk = locks;
+    AutoMixSettings st;
+    st.style = autoMixPrefs.style;
+    st.character = autoMixPrefs.character;
+    st.effects = autoMixPrefs.effects;
+    st.intensity = get (global_intensity);
+    auto tgt = tgtAudio;
+    setStatus ("Auto Mix...");
+    pool.addJob ([this, current, lk, st, tgt, a = alive]
+    {
+        auto res = std::make_shared<AutoMixResult> (runAutoMix (*tgt, current, lk, st,
+            [this, a] (double f, const std::string& l)
+            {
+                if (! a->load()) return;
+                progress.store ((float) f);
+                const juce::ScopedLock sl (labelLock);
+                progressLabel = l;
+            }, &abortMatch));
+        juce::MessageManager::callAsync ([this, res, current, st, a]
+        {
+            if (! a->load()) return;
+            matching.store (false);
+            runningAutoMix = false;
+            if (! res->ok) { setStatus (res->error == "Cancelled" ? "Auto Mix cancelled." : "Auto Mix failed: " + juce::String (res->error)); return; }
+            beginEdit ("Auto Mix");
+            for (int i = 0; i < kNumParams; ++i)
+                if (res->params[(size_t) i] != current[(size_t) i] && ! locks.test ((size_t) i)) setOne (i, res->params[(size_t) i]);
+            endEdit();
+            lastMatch = MatchInfo();
+            lastMatch.valid = true;
+            lastMatch.autoMix = true;
+            lastMatch.before = current;
+            lastMatch.proposed = res->proposed;
+            lastMatch.intensityAtMatch = (float) st.intensity;
+            lastMatch.styleName = kMixStyleNames[st.style];
+            for (auto& n : res->notes) lastMatch.notes.add (n);
+            lastMatch.lufsAfter = (float) res->after.lufs;
+            lastMatch.truePeakAfter = (float) res->after.truePeakDb;
+            lastMatch.compGrAfter = (float) res->stats.avgCompGrDb;
+            setStatus ("Auto Mix (" + lastMatch.styleName + "): " + juce::String (res->after.lufs, 1) + " LUFS, true peak "
+                       + juce::String (res->after.truePeakDb, 1) + " dBTP at " + juce::String (juce::roundToInt (st.intensity)) + "% intensity. Every change is a normal setting: edit, lock or undo it.");
+        });
+    });
+}
+
+void VocalMatcherProcessor::revertLastMatch()
+{
+    if (! lastMatch.valid || matching.load()) return;
+    beginEdit (lastMatch.autoMix ? "Undo Auto Mix" : "Undo Match");
+    applyBlend (0.0);
+    endEdit();
+    lastMatch.valid = false;
+    comparingBefore = false;
+    setStatus ("Settings from before the last " + juce::String (lastMatch.autoMix ? "Auto Mix" : "Match") + " restored.");
+}
+
+void VocalMatcherProcessor::setCompareBefore (bool before)
+{
+    if (! lastMatch.valid || matching.load() || before == comparingBefore) return;
+    comparingBefore = before;
+    beginEdit (before ? "Compare: before" : "Compare: after");
+    applyBlend (before ? 0.0 : juce::jlimit (0.0, 100.0, (double) get (global_intensity)) / 100.0);
+    endEdit();
+}
+
 void VocalMatcherProcessor::applyIntensity()
 {
     if (! lastMatch.valid) return;
-    const double k = juce::jlimit (0.0, 100.0, (double) get (global_intensity)) / 100.0;
+    comparingBefore = false;
+    applyBlend (juce::jlimit (0.0, 100.0, (double) get (global_intensity)) / 100.0);
+}
+
+void VocalMatcherProcessor::applyBlend (double k)
+{
+    if (! lastMatch.valid) return;
     for (int id = 0; id < kNumParams; ++id)
     {
         if (locks.test ((size_t) id)) continue;
@@ -864,6 +947,9 @@ void VocalMatcherProcessor::getStateInformation (juce::MemoryBlock& destData)
         }
     s.setProperty ("uiPage", uiPage, nullptr);
     s.setProperty ("uiWidth", uiWidth, nullptr);
+    s.setProperty ("autoMixStyle", autoMixPrefs.style, nullptr);
+    s.setProperty ("autoMixCharacter", autoMixPrefs.character, nullptr);
+    s.setProperty ("autoMixEffects", autoMixPrefs.effects, nullptr);
     for (int k = 0; k < 2; ++k)
     {
         const auto& info = k == 0 ? refInfo : tgtInfo;
@@ -885,6 +971,15 @@ void VocalMatcherProcessor::getStateInformation (juce::MemoryBlock& destData)
         m.setProperty ("qAfter", lastMatch.qualityAfter, nullptr);
         m.setProperty ("key", lastMatch.keyText, nullptr);
         m.setProperty ("intensity", lastMatch.intensityAtMatch, nullptr);
+        if (lastMatch.autoMix)
+        {
+            m.setProperty ("autoMix", true, nullptr);
+            m.setProperty ("style", lastMatch.styleName, nullptr);
+            m.setProperty ("notes", lastMatch.notes.joinIntoString ("\n"), nullptr);
+            m.setProperty ("lufsAfter", lastMatch.lufsAfter, nullptr);
+            m.setProperty ("tpAfter", lastMatch.truePeakAfter, nullptr);
+            m.setProperty ("grAfter", lastMatch.compGrAfter, nullptr);
+        }
         juce::StringArray pb, pa;
         for (int i = 0; i < 6; ++i) { pb.add (juce::String (lastMatch.partsBefore[(size_t) i])); pa.add (juce::String (lastMatch.partsAfter[(size_t) i])); }
         m.setProperty ("partsBefore", pb.joinIntoString (","), nullptr);
@@ -945,6 +1040,9 @@ void VocalMatcherProcessor::setStateInformation (const void* data, int sizeInByt
         }
     uiPage = (int) s.getProperty ("uiPage", 0);
     uiWidth = (int) s.getProperty ("uiWidth", 0);
+    autoMixPrefs.style = juce::jlimit (0, (int) kNumMixStyles - 1, (int) s.getProperty ("autoMixStyle", (int) kStylePop));
+    autoMixPrefs.character = juce::jlimit (0.0f, 1.0f, (float) s.getProperty ("autoMixCharacter", 0.5f));
+    autoMixPrefs.effects = juce::jlimit (0.0f, 1.0f, (float) s.getProperty ("autoMixEffects", 0.5f));
     for (int k = 0; k < 2; ++k)
     {
         auto t = s.getChildWithName (k == 0 ? "Reference" : "Target");
@@ -965,9 +1063,18 @@ void VocalMatcherProcessor::setStateInformation (const void* data, int sizeInByt
             loadSourceFile (k == 0 ? Source::reference : Source::target, juce::File (info.path));
     }
     auto m = s.getChildWithName ("LastMatch");
+    lastMatch = MatchInfo();
+    comparingBefore = false;
     lastMatch.valid = m.isValid();
     if (m.isValid())
     {
+        lastMatch.autoMix = (bool) m.getProperty ("autoMix", false);
+        lastMatch.styleName = m.getProperty ("style").toString();
+        lastMatch.notes.addLines (m.getProperty ("notes").toString());
+        lastMatch.notes.removeEmptyStrings();
+        lastMatch.lufsAfter = (float) m.getProperty ("lufsAfter", 0.0f);
+        lastMatch.truePeakAfter = (float) m.getProperty ("tpAfter", 0.0f);
+        lastMatch.compGrAfter = (float) m.getProperty ("grAfter", 0.0f);
         lastMatch.qualityBefore = (int) m.getProperty ("qBefore");
         lastMatch.qualityAfter = (int) m.getProperty ("qAfter");
         lastMatch.keyText = m.getProperty ("key").toString();

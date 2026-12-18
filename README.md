@@ -1,12 +1,17 @@
 # Vocal Matcher 2
 
-A complete vocal chain as a VST3 / AU / Standalone plug-in for macOS (Apple Silicon + Intel) and a VST3 / Standalone plug-in for Windows (x64). Load a vocal you want to sound like, give it your vocal, press **MATCH**, and it sets every unlocked module so your vocal moves toward the reference. Or start from one of 26 presets (78 variants).
+A complete vocal chain as a VST3 / AU / Standalone plug-in for macOS (Apple Silicon + Intel) and a VST3 / Standalone plug-in for Windows (x64). Load a vocal you want to sound like, give it your vocal, press **MATCH**, and it sets every unlocked module so your vocal moves toward the reference. Or press **AUTO MIX** to mix your vocal on its own, without a reference. Or start from one of 26 presets (78 variants).
 
 ![Vocal Matcher after a match](docs/screenshot.png)
 
+![Auto Mix panel with its explanation list](docs/screenshot-automix.png)
+
 ## Features
 
-- **Chain:** Auto-Tune and Shifter, then EQ, De-ess, Comp, Sat, 8-bit, Doubler, Chorus, Delay, Reverb, Width and Output, then a safety limiter. 75 automatable parameters.
+- **Chain:** Auto-Tune and Shifter, then Noise Gate, EQ, De-ess, Comp, Sat, 8-bit, Doubler, Chorus, Delay, Reverb, Width and Output, then a safety limiter. 85 automatable parameters.
+- **EQ:** low cut, low shelf, Low-Mid bell (mud / boxiness), Mid bell, Harsh bell (resonances), high shelf, high cut.
+- **Noise gate / expander** (in the Comp drawer): side-chain high-passed at 100 Hz, 4 dB hysteresis, 30 ms hold, 1 ms open, adjustable threshold, range (0–40 dB) and release.
+- **Saturator** runs 4x oversampled. Measured on a 7 kHz sine at full drive, aliasing drops from -13 to -82 dB (tape) and from -10 to -42 dB (hard clip).
 - **Real-time Auto-Tune:**
   - key and scale, including a 12-note custom scale
   - amount, retune, humanize, note transition, vibrato and vibrato rate
@@ -24,6 +29,13 @@ A complete vocal chain as a VST3 / AU / Standalone plug-in for macOS (Apple Sili
   - Proposes settings, renders your vocal through the real chain, measures the result and refines it (4 passes).
   - Shows a **Match Quality** score (0–100) with six part scores.
   - **Intensity** re-blends the last match live, from 0 % (your settings before matching) to 100 %.
+- **AUTO MIX** (needs only your vocal):
+  - Measures the recording: noise floor, sung level, loudness, lowest notes, a 1/12-octave spectrum of the sung parts, mud / boom / harshness / presence / air against the vocal's own spectral trend, narrow resonances, sibilance level and frequency, dynamics.
+  - Sets gate, low cut, EQ cuts and boosts, de-esser, compressor, saturation, effects and output level from those measurements with documented rules (`Source/core/AutoMix.cpp`).
+  - Renders the vocal through the real chain and corrects compression, de-essing, gate and EQ cuts until the measured targets are met, then sets the output for -18 LUFS and reports the true peak.
+  - Options (arrow on the button): style (Natural, Pop, R&B, Hip-Hop, Trap / Rage, Lo-fi), Character (Natural ↔ Aggressive), Effects (Dry ↔ Wet). Show Before / Show After, Undo Auto Mix.
+  - Lists every decision with the measurement behind it. Every change is a normal setting: edit, lock, undo, or blend with Intensity. Pitch modules are not touched.
+  - Style values are common mixing conventions, not any artist's chain.
 - **Your vocal** can come from a file, by drag-and-drop, or from **Learn**, which records it from playback through the plug-in.
 - **Presets:**
   - 26 factory presets in three variants each (Natural / Medium / Aggressive): Factory, Underground and Westwood.
@@ -166,16 +178,17 @@ Notes:
 ## Project layout
 | Path | What it is |
 |---|---|
-| `prototype/js/params.js`, `presets.js` | Single source of truth for the 75 parameters and 26 presets |
+| `prototype/js/params.js`, `presets.js` | Single source of truth for the 85 parameters and 26 presets (gate, extra EQ bells and saturator oversampling exist only in the C++ engine) |
 | `tools/gen-cpp-tables.js` | Generates `Source/generated/*.h` from them (`--check` is run on CI) |
 | `Source/dsp/` | Real-time engine (`Engine`) and pitch engine (YIN detection + TD-PSOLA). Plain C++17, no JUCE |
-| `Source/core/` | Parameters, analysis and Match: ports of the prototype's `analysis.js` and `match.js` |
+| `Source/core/` | Parameters, analysis and Match (ports of the prototype's `analysis.js` and `match.js`), and Auto Mix (`AutoMix.*`) |
 | `Source/PluginProcessor.*` | Host parameters, undo, presets, slots, locks, sources, background match, state |
 | `Source/PluginEditor.*`, `Source/ui/` | Editor: theme and fonts, knobs and controls, panels |
-| `Tests/VocalMatcherTests.cpp` | DSP, parity, pitch, real-time, robustness, preset and CPU tests; `--match` on two files; `--pitchreport [FILE]` prints detailed pitch-engine measurements |
+| `Tests/VocalMatcherTests.cpp` | DSP, parity, pitch, real-time, robustness, preset and CPU tests; `--match` on two files; `--pitchreport [FILE]` prints detailed pitch-engine measurements; `--automix FILE [STYLE CHAR FX]` prints Auto Mix's decisions for a file |
 | `Tests/AppTests.cpp` | Plug-in self-test and editor snapshots |
 | `Resources/fonts/` | Inter and JetBrains Mono (SIL Open Font License, see `OFL-*.txt`) |
 | `test-audio/` | Synthetic test vocals |
+| `docs/ROADMAP.md` | Audit, architecture decisions, phase status, what is real / limited / missing |
 
 ## Licence note
 This project uses JUCE, which is free under the AGPLv3 or with a JUCE licence. Selling a closed-source version needs a JUCE licence. The embedded fonts are under the SIL Open Font License 1.1.

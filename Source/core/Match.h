@@ -24,6 +24,17 @@ Quality quality (const Features& ref, const Features& out);
 AudioData renderOffline (const AudioData& input, const ParamSet& params, double* peakDbOut = nullptr, double* maxGrDbOut = nullptr,
                          bool prototypeCompat = false);
 
+/** Measurements taken while rendering (block size 256, about 5 ms at 48 kHz). Averages only count
+    blocks whose input RMS is above activeThresholdDb (set it before the call). */
+struct RenderStats
+{
+    double activeThresholdDb = -50;
+    double peakDb = -200, maxCompGrDb = 0;
+    double avgCompGrDb = 0, avgDeessGrDb = 0, avgGateGrDb = 0, idleGateGrDb = 0; // idle = blocks below the threshold
+    int activeBlocks = 0, idleBlocks = 0;
+};
+AudioData renderOffline (const AudioData& input, const ParamSet& params, RenderStats& stats);
+
 /** Static EQ curve (dB) of the EQ module at the given frequencies (dsp.js eqCurveDb). */
 std::vector<double> eqCurveDb (const ParamSet& p, double fs, const std::vector<double>& freqs);
 

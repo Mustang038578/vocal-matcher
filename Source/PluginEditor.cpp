@@ -34,6 +34,7 @@ void VocalMatcherEditor::Content::resized()
     }
     e.footer.setBounds (0, 668, baseWidth, 44);
     if (e.drawer != nullptr) e.drawer->setBounds (24, 660 - e.drawer->preferredHeight(), 992, e.drawer->preferredHeight());
+    if (e.autoPanel != nullptr) e.autoPanel->setBounds (24, 660 - 332, 992, 332);
     e.overlay.setBounds (getLocalBounds());
 }
 
@@ -79,6 +80,7 @@ VocalMatcherEditor::~VocalMatcherEditor()
     stopTimer();
     proc.changes.removeChangeListener (this);
     drawer.reset();
+    autoPanel.reset();
     juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
     tooltips.setLookAndFeel (nullptr);
     setLookAndFeel (nullptr);
@@ -99,6 +101,7 @@ void VocalMatcherEditor::timerCallback()
 {
     for (auto* r : refreshables) r->refresh();
     if (drawer != nullptr) drawer->refresh();
+    if (autoPanel != nullptr) autoPanel->refresh();
     if (proc.isMatching()) matchBar.repaint();
 }
 
@@ -108,6 +111,7 @@ void VocalMatcherEditor::refreshAll()
 {
     for (auto* r : refreshables) r->refresh();
     if (drawer != nullptr) drawer->refresh();
+    if (autoPanel != nullptr) autoPanel->refresh();
     tabs.repaint();
     for (auto* c : cards) c->repaint();
 }
@@ -131,10 +135,29 @@ void VocalMatcherEditor::setPage (int page)
 void VocalMatcherEditor::openDrawer (int spec)
 {
     if (drawer != nullptr && drawer->getSpecIndex() == spec) { closeDrawer(); return; }
+    autoPanel.reset();
     drawer = std::make_unique<Drawer> (proc, *this, spec);
     content.addAndMakeVisible (*drawer);
     drawer->setBounds (24, 660 - drawer->preferredHeight(), 992, drawer->preferredHeight());
     if (overlay.isVisible()) overlay.toFront (false);
+    refreshAll();
+}
+
+void VocalMatcherEditor::openAutoMixPanel()
+{
+    if (autoPanel != nullptr) return;
+    drawer.reset();
+    autoPanel = std::make_unique<AutoMixPanel> (proc, *this);
+    content.addAndMakeVisible (*autoPanel);
+    autoPanel->setBounds (24, 660 - 332, 992, 332);
+    if (overlay.isVisible()) overlay.toFront (false);
+    refreshAll();
+}
+
+void VocalMatcherEditor::closeAutoMixPanel()
+{
+    if (autoPanel == nullptr) return;
+    autoPanel.reset();
     refreshAll();
 }
 
@@ -152,6 +175,7 @@ bool VocalMatcherEditor::keyPressed (const juce::KeyPress& k)
     {
         if (overlay.isVisible()) { overlay.setVisible (false); return true; }
         if (drawer != nullptr) { closeDrawer(); return true; }
+        if (autoPanel != nullptr) { closeAutoMixPanel(); return true; }
         return false;
     }
     if (mods.isCommandDown() && (k.getKeyCode() == 'Z' || k.getKeyCode() == 'z'))

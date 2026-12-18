@@ -938,18 +938,20 @@ void Header::paint (juce::Graphics& g)
 void MatchButton::paintButton (juce::Graphics& g, bool over, bool down)
 {
     auto r = getLocalBounds().toFloat().reduced (8.0f);
-    const bool en = isEnabled() || proc.isMatching();
+    const bool busy = proc.isMatching() && proc.isAutoMixRunning() == isAutoMix;
+    const bool en = isEnabled() || busy;
+    const juce::Colour c400 = isAutoMix ? juce::Colour (0xff9b85ff) : col::accent400, c600 = isAutoMix ? juce::Colour (0xff6346e0) : col::accent600;
     juce::Path p;
     p.addRoundedRectangle (r, 14.0f);
-    if (en) juce::DropShadow (col::accent.withAlpha (over ? 0.6f : 0.45f), over ? 26 : 20, { 0, 4 }).drawForPath (g, p);
+    if (en) juce::DropShadow ((isAutoMix ? col::target : col::accent).withAlpha (over ? 0.6f : 0.45f), over ? 26 : 20, { 0, 4 }).drawForPath (g, p);
     if (en)
     {
-        auto top = over ? col::accent400.brighter (0.1f) : col::accent400;
-        g.setGradientFill (juce::ColourGradient (down ? col::accent600 : top, 0, r.getY(), col::accent600, 0, r.getBottom(), false));
+        auto top = over ? c400.brighter (0.1f) : c400;
+        g.setGradientFill (juce::ColourGradient (down ? c600 : top, 0, r.getY(), c600, 0, r.getBottom(), false));
     }
     else g.setColour (col::panelHi);
     g.fillPath (p);
-    if (proc.isMatching())
+    if (busy)
     {
         juce::Graphics::ScopedSaveState s (g);
         g.reduceClipRegion (p);
@@ -959,31 +961,41 @@ void MatchButton::paintButton (juce::Graphics& g, bool over, bool down)
     g.setColour (en ? juce::Colours::white.withAlpha (0.12f) : col::borderStrong);
     g.strokePath (p, juce::PathStrokeType (1.0f));
     g.setColour (en ? juce::Colours::white : col::text3);
-    if (proc.isMatching())
+    if (busy)
     {
-        g.setFont (Fonts::ui (15.0f, Fonts::bold, 0.12f));
-        g.drawText ("MATCHING  " + juce::String (juce::roundToInt (proc.matchProgress() * 100.0f)) + "%", r.withTrimmedBottom (14.0f), juce::Justification::centred, false);
-        g.setFont (Fonts::ui (10.5f));
+        g.setFont (Fonts::ui (isAutoMix ? 13.0f : 15.0f, Fonts::bold, 0.12f));
+        g.drawText ((isAutoMix ? "MIXING  " : "MATCHING  ") + juce::String (juce::roundToInt (proc.matchProgress() * 100.0f)) + "%", r.withTrimmedBottom (14.0f), juce::Justification::centred, false);
+        g.setFont (Fonts::ui (10.0f));
         g.setColour (juce::Colours::white.withAlpha (0.75f));
-        g.drawText (proc.matchLabel() + "  -  click to cancel", r.withTrimmedTop (r.getHeight() * 0.52f), juce::Justification::centred, false);
+        g.drawFittedText (isAutoMix ? juce::String ("click to cancel") : proc.matchLabel() + "  -  click to cancel",
+                          r.withTrimmedTop (r.getHeight() * 0.52f).reduced (6.0f, 0.0f).toNearestInt(), juce::Justification::centredTop, 1);
     }
     else
     {
-        g.setFont (Fonts::ui (16.0f, Fonts::bold, 0.12f));
-        g.drawText ("MATCH", r, juce::Justification::centred, false);
+        g.setFont (Fonts::ui (isAutoMix ? 14.0f : 16.0f, Fonts::bold, 0.12f));
+        g.drawText (isAutoMix ? "AUTO MIX" : "MATCH", r, juce::Justification::centred, false);
     }
 }
 
-MatchBar::MatchBar (VocalMatcherProcessor& p, EditorHost& h) : proc (p), host (h), match (p), intensity (p, global_intensity)
+MatchBar::MatchBar (VocalMatcherProcessor& p, EditorHost& h) : proc (p), host (h), match (p), autoMix (p, true), intensity (p, global_intensity)
 {
     match.onClick = [this]
     {
-        if (proc.isMatching()) proc.cancelMatch();
+        if (proc.isMatching()) { if (! proc.isAutoMixRunning()) proc.cancelMatch(); }
         else proc.startMatch();
     };
-    intensity.setTooltip ("How far the match moves your settings from where they were before matching (re-blends the last match live). Double-click: 60%.");
+    autoMix.onClick = [this]
+    {
+        if (proc.isMatching()) { if (proc.isAutoMixRunning()) proc.cancelMatch(); }
+        else { proc.startAutoMix(); host.openAutoMixPanel(); }
+    };
+    autoMixOptions.framed = false;
+    autoMixOptions.onClick = [this] { if (host.isAutoMixPanelOpen()) host.closeAutoMixPanel(); else host.openAutoMixPanel(); };
+    intensity.setTooltip ("How far the last Match or Auto Mix moves your settings from where they were before (re-blends live). Double-click: 60%.");
     intensity.onUserChange = [this] { proc.applyIntensity(); };
     addAndMakeVisible (match);
+    addAndMakeVisible (autoMix);
+    addAndMakeVisible (autoMixOptions);
     addAndMakeVisible (intensity);
     for (int s = 0; s < 4; ++s)
     {
@@ -1028,12 +1040,16 @@ void MatchBar::refresh()
     intensity.refresh();
     const auto& m = proc.getLastMatch();
     juce::String sig;
-    sig << (int) proc.canMatch() << (int) proc.isMatching() << (proc.isMatching() ? juce::String (proc.matchProgress(), 2) + proc.matchLabel() : juce::String())
-        << (int) m.valid << m.qualityAfter << m.qualityBefore << proc.getActiveSlot();
+    sig << (int) proc.canMatch() << (int) proc.canAutoMix() << (int) proc.isMatching() << (proc.isMatching() ? juce::String (proc.matchProgress(), 2) + proc.matchLabel() : juce::String())
+        << (int) m.valid << (int) m.autoMix << m.qualityAfter << m.qualityBefore << m.lufsAfter << proc.getActiveSlot();
     for (int s = 0; s < 4; ++s) sig << (int) proc.slotUsed (s);
     if (sig == lastSig) return;
     lastSig = sig;
-    match.setEnabled (proc.canMatch() || proc.isMatching());
+    match.setEnabled (proc.canMatch() || (proc.isMatching() && ! proc.isAutoMixRunning()));
+    autoMix.setEnabled (proc.canAutoMix() || proc.isAutoMixRunning());
+    autoMix.setTooltip (proc.getSource (Source::target).hasAudio || proc.isAutoMixRunning()
+                            ? "Mix your vocal on its own (no reference needed): measures it, sets every unlocked module, checks the result by rendering it. Options: the arrow."
+                            : "Load your vocal (or Learn it from playback) first.");
     const auto& ref = proc.getSource (Source::reference);
     const auto& tgt = proc.getSource (Source::target);
     juce::String tip = "Analyse both vocals and set every unlocked module so your vocal moves toward the reference.";
@@ -1057,8 +1073,12 @@ void MatchBar::resized()
     auto b = getLocalBounds().reduced (20, 0);
     qualityArea = b.removeFromLeft (290).toFloat();
     b.removeFromLeft (10);
-    match.setBounds (b.removeFromLeft (296).withSizeKeepingCentre (296, 72));
-    b.removeFromLeft (30);
+    auto buttons = b.removeFromLeft (306);
+    match.setBounds (buttons.removeFromLeft (180).withSizeKeepingCentre (180, 72));
+    buttons.removeFromLeft (4);
+    autoMix.setBounds (buttons.withSizeKeepingCentre (buttons.getWidth(), 72));
+    autoMixOptions.setBounds (autoMix.getRight() - 32, autoMix.getBottom() - 30, 22, 22);
+    b.removeFromLeft (20);
     auto right = b.withSizeKeepingCentre (b.getWidth(), 60);
     auto top = right.removeFromTop (26);
     slotArea = top.removeFromRight (128).toFloat();
@@ -1080,10 +1100,26 @@ void MatchBar::paint (juce::Graphics& g)
 
     // quality
     auto q = qualityArea.reduced (2.0f, 16.0f);
-    drawMicroLabel (g, "Match Quality", q.removeFromTop (14.0f), col::text2);
     const auto& m = proc.getLastMatch();
+    drawMicroLabel (g, m.valid && m.autoMix ? "Auto Mix Result" : "Match Quality", q.removeFromTop (14.0f), col::text2);
     auto line = q.removeFromTop (34.0f);
-    if (m.valid)
+    if (m.valid && m.autoMix)
+    {
+        g.setColour (col::text);
+        g.setFont (Fonts::mono (26.0f, true));
+        const juce::String big = juce::String (m.lufsAfter, 1);
+        g.drawText (big, line, juce::Justification::centredLeft, false);
+        const float bw = juce::GlyphArrangement::getStringWidth (Fonts::mono (26.0f, true), big);
+        g.setColour (col::text3);
+        g.setFont (Fonts::ui (11.5f));
+        g.drawText ("LUFS  " + m.styleName + (proc.isComparingBefore() ? "  (showing BEFORE)" : "  at " + juce::String (juce::roundToInt (m.intensityAtMatch)) + "%"),
+                    line.withTrimmedLeft (bw + 8.0f), juce::Justification::centredLeft, false);
+        g.setFont (Fonts::ui (11.0f));
+        g.drawFittedText ("Comp " + juce::String (m.compGrAfter, 1) + " dB GR  ·  true peak " + juce::String (m.truePeakAfter, 1) + " dBTP  ·  "
+                              + juce::String (m.notes.size()) + " decisions explained (arrow on AUTO MIX)",
+                          q.withHeight (30.0f).toNearestInt(), juce::Justification::topLeft, 2);
+    }
+    else if (m.valid)
     {
         const auto c = m.qualityAfter >= 70 ? col::success : m.qualityAfter >= 40 ? col::warning : col::danger;
         g.setColour (c);
@@ -1118,13 +1154,13 @@ void MatchBar::paint (juce::Graphics& g)
         g.setFont (Fonts::mono (26.0f, true));
         g.drawText ("--", line, juce::Justification::centredLeft, false);
         g.setFont (Fonts::ui (11.5f));
-        g.drawFittedText ("Load both vocals and press MATCH. The score compares tone, brightness, sibilance, dynamics and loudness.",
+        g.drawFittedText ("MATCH copies a reference vocal's sound. AUTO MIX mixes your vocal on its own.",
                           q.withHeight (30.0f).toNearestInt(), juce::Justification::topLeft, 2);
     }
 
     // intensity header + value
     auto ib = intensity.getBounds().toFloat();
-    drawMicroLabel (g, "Match Intensity", juce::Rectangle<float> (ib.getX() + 10.0f, slotArea.getY(), 160.0f, slotArea.getHeight()), col::text2);
+    drawMicroLabel (g, "Intensity", juce::Rectangle<float> (ib.getX() + 10.0f, slotArea.getY(), 160.0f, slotArea.getHeight()), col::text2);
     g.setColour (col::text);
     g.setFont (Fonts::mono (13.0f, true));
     g.drawText (juce::String (juce::roundToInt (proc.get (global_intensity))) + "%", juce::Rectangle<float> (ib.getRight() + 4.0f, ib.getY(), 50.0f, ib.getHeight()), juce::Justification::centredLeft, false);
@@ -1132,6 +1168,158 @@ void MatchBar::paint (juce::Graphics& g)
     g.fillRoundedRectangle (slotArea, slotArea.getHeight() * 0.5f);
     g.setColour (col::borderSubtle);
     g.drawRoundedRectangle (slotArea.reduced (0.5f), slotArea.getHeight() * 0.5f, 1.0f);
+}
+
+//==============================================================================
+juce::Rectangle<float> ValueSlider::track() const
+{
+    return getLocalBounds().toFloat().withTrimmedLeft (70.0f).withTrimmedRight (78.0f).withSizeKeepingCentre ((float) getWidth() - 160.0f, 6.0f);
+}
+
+void ValueSlider::setFromX (float x)
+{
+    const auto t = track();
+    setValue ((x - t.getX()) / t.getWidth());
+    if (onChange) onChange (value);
+}
+
+void ValueSlider::paint (juce::Graphics& g)
+{
+    const auto t = track();
+    g.setFont (Fonts::ui (11.0f));
+    g.setColour (col::text2);
+    g.drawText (left, getLocalBounds().toFloat().withWidth (64.0f), juce::Justification::centredRight, false);
+    g.drawText (right, getLocalBounds().toFloat().withTrimmedLeft ((float) getWidth() - 72.0f), juce::Justification::centredLeft, false);
+    g.setColour (col::inset);
+    g.fillRoundedRectangle (t, 3.0f);
+    g.setColour (col::borderSubtle);
+    g.drawRoundedRectangle (t, 3.0f, 1.0f);
+    auto fill = t.withWidth (t.getWidth() * value);
+    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff6346e0), fill.getX(), 0, juce::Colour (0xff9b85ff), fill.getRight(), 0, false));
+    g.fillRoundedRectangle (fill, 3.0f);
+    const float x = t.getX() + t.getWidth() * value, r = 8.0f;
+    g.setColour (juce::Colours::white);
+    g.fillEllipse (x - r, t.getCentreY() - r, 2 * r, 2 * r);
+    g.setColour (col::target);
+    g.drawEllipse (x - r + 1.0f, t.getCentreY() - r + 1.0f, 2 * r - 2.0f, 2 * r - 2.0f, 2.0f);
+}
+
+//==============================================================================
+AutoMixPanel::AutoMixPanel (VocalMatcherProcessor& p, EditorHost& h) : proc (p), host (h)
+{
+    for (int i = 0; i < kNumMixStyles; ++i)
+    {
+        auto* b = styles.add (new PillButton (kMixStyleNames[i], PillButton::Kind::segment));
+        b->setAccent (col::target);
+        b->onClick = [this, i] { proc.autoMixPrefs.style = i; refresh(); };
+        addAndMakeVisible (b);
+    }
+    character.setTooltip ("Natural: gentle compression, little saturation and presence. Aggressive: more of all three. Double-click: middle.");
+    effects.setTooltip ("Amount of reverb, delay and doubler relative to the style's default (middle). Left end: no effects. Double-click: middle.");
+    character.onChange = [this] (float v) { proc.autoMixPrefs.character = v; };
+    effects.onChange = [this] (float v) { proc.autoMixPrefs.effects = v; };
+    addAndMakeVisible (character);
+    addAndMakeVisible (effects);
+    run.setAccent (col::target);
+    run.onClick = [this] { if (! proc.isMatching()) proc.startAutoMix(); else if (proc.isAutoMixRunning()) proc.cancelMatch(); };
+    compare.setTooltip ("Switch between the settings from before and after the last Auto Mix / Match (undoable).");
+    compare.onClick = [this] { proc.setCompareBefore (! proc.isComparingBefore()); refresh(); };
+    undo.setTooltip ("Put back every setting from before the last Auto Mix / Match.");
+    undo.onClick = [this] { proc.revertLastMatch(); refresh(); };
+    close.framed = false;
+    close.onClick = [this] { host.closeAutoMixPanel(); };
+    for (juce::Component* c : std::initializer_list<juce::Component*> { &run, &compare, &undo, &close }) addAndMakeVisible (c);
+    notes.setMultiLine (true, true);
+    notes.setReadOnly (true);
+    notes.setCaretVisible (false);
+    notes.setScrollbarsShown (true);
+    notes.setFont (Fonts::ui (12.0f));
+    notes.setColour (juce::TextEditor::backgroundColourId, col::inset);
+    notes.setColour (juce::TextEditor::outlineColourId, col::borderSubtle);
+    notes.setColour (juce::TextEditor::focusedOutlineColourId, col::borderSubtle);
+    notes.setColour (juce::TextEditor::textColourId, col::text2);
+    addAndMakeVisible (notes);
+    refresh();
+}
+
+void AutoMixPanel::refresh()
+{
+    const auto& m = proc.getLastMatch();
+    juce::String sig;
+    sig << proc.autoMixPrefs.style << (int) proc.isMatching() << (int) proc.isAutoMixRunning() << (int) m.valid << (int) m.autoMix
+        << m.notes.size() << m.lufsAfter << (int) proc.isComparingBefore() << (int) proc.canAutoMix();
+    character.setValue (proc.autoMixPrefs.character);
+    effects.setValue (proc.autoMixPrefs.effects);
+    if (sig == lastSig) return;
+    lastSig = sig;
+    for (int i = 0; i < styles.size(); ++i) styles[i]->setToggleState (proc.autoMixPrefs.style == i, juce::dontSendNotification);
+    run.setButtonText (proc.isAutoMixRunning() ? "Cancel" : "Run Auto Mix");
+    run.setEnabled (proc.canAutoMix() || proc.isAutoMixRunning());
+    compare.setButtonText (proc.isComparingBefore() ? "Show After" : "Show Before");
+    compare.setEnabled (m.valid && ! proc.isMatching());
+    undo.setButtonText (m.valid && ! m.autoMix ? "Undo Match" : "Undo Auto Mix");
+    undo.setEnabled (m.valid && ! proc.isMatching());
+    juce::String text;
+    if (proc.isAutoMixRunning()) text = "Measuring and rendering your vocal...";
+    else if (m.valid && m.autoMix) text = "- " + m.notes.joinIntoString ("\n- ");
+    else if (! proc.getSource (VocalMatcherProcessor::Source::target).hasAudio)
+        text = "Load your vocal in YOUR VOCAL (or press Learn and play it), choose a style, then Run Auto Mix.\n\n"
+               "Auto Mix measures your recording (noise floor, level, spectrum, resonances, sibilance, dynamics), sets the gate, EQ, de-esser, "
+               "compressor, saturation, effects and output level from those measurements, then renders the result and corrects it until the targets are met. "
+               "Every change is a normal setting you can edit, lock or undo. Pitch modules are not touched.";
+    else text = "Choose a style, then Run Auto Mix. Each decision and the measurement behind it will be listed here.";
+    if (notes.getText() != text) notes.setText (text, false);
+    repaint();
+}
+
+void AutoMixPanel::paint (juce::Graphics& g)
+{
+    auto b = getLocalBounds().toFloat();
+    juce::Path p;
+    p.addRoundedRectangle (b.reduced (1.0f), 12.0f);
+    juce::DropShadow (juce::Colours::black.withAlpha (0.6f), 30, { 0, -6 }).drawForPath (g, p);
+    g.setColour (col::panelHi);
+    g.fillPath (p);
+    g.setColour (col::borderStrong);
+    g.strokePath (p, juce::PathStrokeType (1.0f));
+    g.setColour (col::text);
+    g.setFont (Fonts::ui (13.0f, Fonts::bold, 0.08f));
+    g.drawText ("AUTO MIX", juce::Rectangle<float> (20.0f, 12.0f, 200.0f, 22.0f), juce::Justification::centredLeft, false);
+    drawMicroLabel (g, "Style", styleRow.toFloat().withWidth (60.0f).translated (-70.0f, 0.0f), col::text2);
+    drawMicroLabel (g, "Character", charRow.toFloat().withWidth (80.0f).translated (-80.0f, 0.0f), col::text2);
+    drawMicroLabel (g, "Effects", fxRow.toFloat().withWidth (80.0f).translated (-80.0f, 0.0f), col::text2);
+    g.setColour (col::text3);
+    g.setFont (Fonts::ui (10.5f));
+    g.drawFittedText ("Intensity (match bar) blends the result with your previous settings. Style values are common mixing conventions, not any artist's chain.",
+                      juce::Rectangle<int> (20, getHeight() - 40, 440, 30), juce::Justification::topLeft, 2);
+}
+
+void AutoMixPanel::resized()
+{
+    close.setBounds (getWidth() - 48, 12, 28, 28);
+    auto left = juce::Rectangle<int> (100, 48, 370, getHeight() - 96);
+    styleRow = left.removeFromTop (56);
+    {
+        auto r = styleRow;
+        auto top = r.removeFromTop (26), bottom = r.withTrimmedTop (4).withHeight (26);
+        const int w = top.getWidth() / 3;
+        for (int i = 0; i < styles.size(); ++i)
+            styles[i]->setBounds ((i < 3 ? top : bottom).withX ((i < 3 ? top : bottom).getX() + (i % 3) * w).withWidth (w - 4));
+    }
+    left.removeFromTop (14);
+    charRow = left.removeFromTop (30);
+    character.setBounds (charRow.withTrimmedLeft (-10));
+    left.removeFromTop (8);
+    fxRow = left.removeFromTop (30);
+    effects.setBounds (fxRow.withTrimmedLeft (-10));
+    left.removeFromTop (16);
+    auto btns = left.removeFromTop (30).withX (20).withWidth (450);
+    run.setBounds (btns.removeFromLeft (150));
+    btns.removeFromLeft (10);
+    compare.setBounds (btns.removeFromLeft (130));
+    btns.removeFromLeft (10);
+    undo.setBounds (btns.removeFromLeft (140));
+    notes.setBounds (getLocalBounds().withTrimmedLeft (490).withTrimmedRight (20).withTrimmedTop (48).withTrimmedBottom (20));
 }
 
 //==============================================================================

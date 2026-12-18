@@ -31,7 +31,8 @@ add_library(VMCore STATIC
     Source/dsp/Engine.cpp
     Source/core/Params.cpp
     Source/core/Analysis.cpp
-    Source/core/Match.cpp)
+    Source/core/Match.cpp
+    Source/core/AutoMix.cpp)
 target_include_directories(VMCore PUBLIC Source)
 set_target_properties(VMCore PROPERTIES POSITION_INDEPENDENT_CODE ON)
 if(MSVC)

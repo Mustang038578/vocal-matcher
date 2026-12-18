@@ -70,7 +70,7 @@ private:
     bool eqHpOn = false, eqLpOn = false;
     // Noise gate / expander
     Biquad gtSc;
-    double gtLvl = 0, gtG = 1, gtDet = 0, gtAtk = 0, gtRel = 0;
+    double gtLvl = 0, gtG = 1, gtDet = 0, gtAtk = 0, gtRise = 0;
     int gtHold = 0, gtHoldLen = 0;
     bool gtOpen = true;
     // De-esser

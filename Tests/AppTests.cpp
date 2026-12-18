@@ -467,6 +467,61 @@ private:
             p.setModuleLocked ("eq", false);
             return true;
         });
+        add ("start auto mix", [this]
+        {
+            auto& p = *proc;
+            p.loadFactoryPreset (0, 1);
+            edit (p, global_intensity, 100.0f);
+            p.autoMixPrefs.style = vm::kStyleTrap;
+            p.autoMixPrefs.character = 0.8f;
+            p.autoMixPrefs.effects = 0.5f;
+            before = p.getParams();
+            check (p.canAutoMix(), "Auto Mix available with only your vocal loaded");
+            p.startAutoMix();
+            check (p.isMatching() && p.isAutoMixRunning(), "Auto Mix started in the background");
+            return true;
+        });
+        add ("wait auto mix", [this] { return ! proc->isMatching(); });
+        add ("check auto mix", [this]
+        {
+            auto& p = *proc;
+            const auto& m = p.getLastMatch();
+            check (m.valid && m.autoMix && m.notes.size() >= 8, "Auto Mix result with " + juce::String (m.notes.size()) + " explained decisions");
+            check (std::abs (m.lufsAfter + 18.0f) < 1.0f && m.truePeakAfter < 0.0f,
+                   "Auto Mix result " + juce::String (m.lufsAfter, 1) + " LUFS, true peak " + juce::String (m.truePeakAfter, 1) + " dBTP");
+            check (p.canUndo() && p.undoName() == "Auto Mix", "Auto Mix is one undo step");
+            int changed = 0;
+            for (int i = 0; i < kNumParams; ++i) if (! near (i, p.get (i), before[(size_t) i])) ++changed;
+            check (changed > 10, juce::String (changed) + " parameters set by Auto Mix");
+            const auto after = p.getParams();
+            p.setCompareBefore (true);
+            bool atBefore = true;
+            for (int i = 0; i < kNumParams; ++i) if ((kParams[i].preset || i == global_output) && ! near (i, p.get (i), before[(size_t) i])) atBefore = false;
+            p.setCompareBefore (false);
+            bool atAfter = true;
+            for (int i = 0; i < kNumParams; ++i) if (! near (i, p.get (i), after[(size_t) i])) atAfter = false;
+            check (atBefore && atAfter, "Show Before / Show After switch between the two settings");
+
+            // state round trip keeps the result, its notes and the Auto Mix settings
+            juce::MemoryBlock mb;
+            p.getStateInformation (mb);
+            VocalMatcherProcessor q;
+            q.setStateInformation (mb.getData(), (int) mb.getSize());
+            const auto& qm = q.getLastMatch();
+            check (qm.valid && qm.autoMix && qm.notes.size() == m.notes.size() && q.autoMixPrefs.style == vm::kStyleTrap
+                       && std::abs (q.autoMixPrefs.character - 0.8f) < 1e-4f,
+                   "saved session restores the Auto Mix result, notes and settings");
+
+            p.revertLastMatch();
+            bool reverted = true;
+            for (int i = 0; i < kNumParams; ++i) if ((kParams[i].preset || i == global_output) && ! near (i, p.get (i), before[(size_t) i])) reverted = false;
+            check (reverted && ! p.getLastMatch().valid, "Undo Auto Mix restores every setting");
+            p.undo();
+            bool redone = true;
+            for (int i = 0; i < kNumParams; ++i) if (! near (i, p.get (i), after[(size_t) i])) redone = false;
+            check (redone, "undoing the revert brings the Auto Mix settings back");
+            return true;
+        });
     }
 
     //==========================================================================
@@ -518,7 +573,10 @@ private:
         add ("mid", [this] { if (proc->matchProgress() > 0.3f || ! proc->isMatching()) { shot ("10-matching"); return true; } return false; });
         add ("wait", [this] { return ! proc->isMatching(); });
         add ("w", wait (3));
-        add ("matched", [this] { shot ("11-matched"); std::printf ("status: %s\n", proc->getStatus().toRawUTF8()); return true; });
+        add ("matched", [this] { shot ("11-matched"); std::printf ("status: %s\n", proc->getStatus().toRawUTF8()); proc->startAutoMix(); editor->openAutoMixPanel(); return true; });
+        add ("wait", [this] { return ! proc->isMatching(); });
+        add ("w", wait (3));
+        add ("automix", [this] { shot ("12-automix"); std::printf ("status: %s\n", proc->getStatus().toRawUTF8()); return true; });
     }
 
     std::unique_ptr<VocalMatcherProcessor> proc, proc2;

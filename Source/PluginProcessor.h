@@ -4,6 +4,7 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 #include "dsp/Engine.h"
 #include "core/Analysis.h"
+#include "core/AutoMix.h"
 #include "core/Match.h"
 #include "core/Params.h"
 #include <optional>
@@ -30,6 +31,18 @@ struct MatchInfo
     bool keyApplied = false;
     juce::String keyText;
     float intensityAtMatch = 100;
+    // Auto Mix results (autoMix = true): the quality fields are unused, these are shown instead
+    bool autoMix = false;
+    juce::String styleName;
+    juce::StringArray notes;            // one line per decision, with its measurement
+    float lufsAfter = 0, truePeakAfter = 0, compGrAfter = 0;
+};
+
+/** Auto Mix settings (saved with the session; they are inputs to Auto Mix, not real-time parameters). */
+struct AutoMixPrefs
+{
+    int style = vm::kStylePop;
+    float character = 0.5f, effects = 0.5f;
 };
 
 class VocalMatcherProcessor : public juce::AudioProcessor,
@@ -144,6 +157,17 @@ public:
     /** Re-blend the last match at a new intensity (no re-render; quality shown is from match time). */
     void applyIntensity();
 
+    // Auto Mix (needs only your vocal)
+    bool canAutoMix() const { return tgtAudio != nullptr && ! matching.load(); }
+    void startAutoMix();
+    bool isAutoMixRunning() const { return matching.load() && runningAutoMix; }
+    AutoMixPrefs autoMixPrefs;
+    /** Put back the settings from before the last Match / Auto Mix (one undo step). */
+    void revertLastMatch();
+    /** Before / after comparison of the last Match / Auto Mix (switches the settings, undoable). */
+    void setCompareBefore (bool before);
+    bool isComparingBefore() const { return comparingBefore; }
+
     // Status line + change notifications for the editor
     juce::String getStatus() const { return status; }
     juce::ChangeBroadcaster changes;
@@ -208,6 +232,8 @@ private:
     juce::String progressLabel;
     juce::CriticalSection labelLock;
     MatchInfo lastMatch;
+    bool runningAutoMix = false, comparingBefore = false;
+    void applyBlend (double k);
 
     juce::String status { "Load a reference vocal and your vocal, then press MATCH." };
     juce::ThreadPool pool { juce::ThreadPoolOptions{}.withThreadName ("VocalMatcher analysis").withNumberOfThreads (1) };

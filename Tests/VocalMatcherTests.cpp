@@ -4,6 +4,7 @@
 //   --realtime          block-size invariance, automation stress (NaN/Inf), bypass, latency
 //   --stress            sample rates 22.05-192 kHz, hostile input, 0..4096 blocks, re-prepare, toggling, sweeps
 //   --modules           saturator oversampling (aliasing), extra EQ bells, noise gate
+//   --automix [FILE [STYLE CHAR FX]]  Auto Mix tests, or the decisions for one file (style 0-5, 0..1, 0..1)
 //   --presets           every preset x variant: finite output, peaks under the ceiling
 //   --bench             CPU cost with every module on
 //   --match REF IN [OUT.wav] [intensity]   one-click match between two audio files
@@ -13,6 +14,7 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 #include "dsp/Engine.h"
 #include "core/Analysis.h"
+#include "core/AutoMix.h"
 #include "core/Match.h"
 #include "core/Params.h"
 #include <chrono>
@@ -807,6 +809,160 @@ static void testModules()
     }
 }
 
+
+// ---------------------------------------------------------------------------------------------
+// Auto Mix: decisions follow the measurements (cases with a known answer), the closed loop meets
+// its targets, the result is deterministic, locks and intensity are honoured.
+static AudioData phrasedVoice (double fs, double noiseDb, unsigned seed, std::function<void (std::vector<float>&)> colour = {})
+{
+    // 8 s: four 1.4 s phrases on a melody, 0.6 s pauses, optional steady noise floor
+    auto x = synthVoice (fs, 8.0, [] (double t) { const double notes[] = { 196, 220, 247, 220, 262, 247, 196, 175 }; return notes[(int) (t * 1.0) % 8]; }, 1000, seed); // formants at 1 and 1.7 kHz
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        const double t = std::fmod ((double) i / fs, 2.0);
+        const double g = t < 1.4 ? std::min (1.0, std::min (t, 1.4 - t) / 0.03) : 0.0;
+        x[i] *= (float) g;
+    }
+    if (colour) colour (x);
+    if (noiseDb > -150)
+    {
+        std::mt19937 rng (seed + 100);
+        std::normal_distribution<float> nd (0.0f, (float) dbToLin (noiseDb));
+        for (auto& v : x) v += nd (rng);
+    }
+    AudioData a;
+    a.sampleRate = fs;
+    a.channels = { x };
+    return a;
+}
+
+static void addPeak (std::vector<float>& x, double fs, double f, double db, double q)
+{
+    Biquad b = Biquad::make (BqType::peak, fs, f, db, q);
+    for (auto& v : x) v = (float) b.tick (v);
+}
+
+static void testAutoMix (const std::string& vocalFile)
+{
+    std::cout << "\n[Auto Mix]\n";
+    const double fs = 48000;
+    const ParamSet cur = presetValues (presetIndexById ("default-match"), 1, defaultParams(), {});
+    AutoMixSettings set;
+    auto run = [&] (const AudioData& a, const AutoMixSettings& st, const LockSet& lk = {}) { return runAutoMix (a, cur, lk, st); };
+
+    const auto clean = phrasedVoice (fs, -200, 3);
+    const auto r0 = run (clean, set);
+    check (r0.ok, "runs on a synthetic phrased vocal" + (r0.ok ? std::string() : ": " + r0.error));
+    if (! r0.ok) return;
+    for (auto& n : r0.notes) std::cout << "      " << n << "\n";
+    const auto r0b = run (clean, set);
+    check (r0b.params == r0.params, "deterministic: the same vocal gives the same settings");
+
+    // closed loop met its targets
+    const double grTarget = 6.0 * (0.6 + 0.8 * set.character);
+    check (std::abs (r0.stats.avgCompGrDb - grTarget) < 1.5,
+           "compressor gain reduction on the singing " + std::to_string (r0.stats.avgCompGrDb) + " dB (target " + std::to_string (grTarget) + " dB)");
+    check (std::abs (r0.after.lufs - r0.lufsTarget) < 1.0, "output loudness " + std::to_string (r0.after.lufs) + " LUFS (target -18)");
+    check (r0.after.truePeakDb < 0.0, "true peak " + std::to_string (r0.after.truePeakDb) + " dBTP below 0");
+
+    // gate follows the noise floor
+    const auto noisy = phrasedVoice (fs, -55, 3);
+    const auto rn = run (noisy, set);
+    check (rn.ok && rn.params[gate_on] > 0.5 && r0.params[gate_on] < 0.5,
+           "gate on for a -55 dBFS noise floor (measured " + std::to_string (rn.before.noiseFloorDb) + " dBFS), off for a clean recording");
+    // pause average includes the 30 ms hold and the 150 ms release after each phrase (0.6 s pauses)
+    check (rn.ok && rn.stats.idleGateGrDb > 0.6 * rn.params[gate_range] && rn.stats.avgGateGrDb < 1.0,
+           "gate closes in the pauses (" + std::to_string (rn.stats.idleGateGrDb) + " dB) and stays open on the singing (" + std::to_string (rn.stats.avgGateGrDb) + " dB)");
+
+    // mud bump at 350 Hz is found and cut near its frequency; a clean vocal gets a smaller cut
+    const auto muddy = phrasedVoice (fs, -200, 3, [&] (std::vector<float>& x) { addPeak (x, fs, 350, 9, 1.5); });
+    const auto rm = run (muddy, set);
+    check (rm.ok && rm.params[eq_lmGain] < -1.5 && std::abs (std::log2 (rm.params[eq_lmFreq] / 350.0)) < 0.34 && rm.params[eq_lmGain] < r0.params[eq_lmGain] - 1,
+           "+9 dB bump at 350 Hz: low-mid cut " + std::to_string (rm.params[eq_lmGain]) + " dB at " + std::to_string (rm.params[eq_lmFreq]) + " Hz (clean vocal "
+               + std::to_string (r0.params[eq_lmGain]) + " dB)");
+
+    // narrow resonance at 3.2 kHz
+    const auto harsh = phrasedVoice (fs, -200, 3, [&] (std::vector<float>& x) { addPeak (x, fs, 3200, 9, 6); });
+    const auto rh = run (harsh, set);
+    check (rh.ok && rh.params[eq_hmGain] < -1.5 && std::abs (std::log2 (rh.params[eq_hmFreq] / 3200.0)) < 0.17,
+           "+9 dB resonance at 3.2 kHz: harsh cut " + std::to_string (rh.params[eq_hmGain]) + " dB at " + std::to_string (rh.params[eq_hmFreq]) + " Hz");
+
+    // sibilance: noise bursts at 7 kHz raise the de-esser amount and set its frequency
+    const auto sibil = phrasedVoice (fs, -200, 3, [&] (std::vector<float>& x)
+    {
+        std::mt19937 rng (77);
+        std::normal_distribution<double> nd (0, 1);
+        Biquad bp = Biquad::make (BqType::bp, fs, 7000, 0, 2);
+        for (size_t i = 0; i < x.size(); ++i)
+        {
+            const double t = std::fmod ((double) i / fs, 2.0);
+            const double burst = (t > 1.15 && t < 1.35) ? 0.25 : 0.0;
+            x[i] += (float) (bp.tick (nd (rng)) * burst);
+        }
+    });
+    const auto rs = run (sibil, set);
+    check (rs.ok && rs.params[deess_amount] > r0.params[deess_amount] + 10 && std::abs (std::log2 (rs.params[deess_freq] / 7000.0)) < 0.34,
+           "sibilant bursts at 7 kHz: de-esser " + std::to_string (rs.params[deess_amount]) + " % at " + std::to_string (rs.params[deess_freq])
+               + " Hz (clean vocal " + std::to_string (r0.params[deess_amount]) + " %)");
+
+    // styles, character, effects
+    AutoMixSettings nat = set, trap = set;
+    nat.style = kStyleNatural; nat.effects = 0;
+    trap.style = kStyleTrap; trap.character = 1;
+    const auto rNat = run (clean, nat), rTrap = run (clean, trap);
+    check (rNat.ok && rTrap.ok && rTrap.params[comp_ratio] > rNat.params[comp_ratio] + 2 && rTrap.params[sat_drive] > 20 && rNat.params[sat_on] < 0.5,
+           "Trap at full character compresses harder and saturates; Natural does not saturate");
+    check (rNat.ok && rNat.params[reverb_on] < 0.5 && rNat.params[delay_on] < 0.5 && rNat.params[double_on] < 0.5, "Effects 0 %: no reverb, delay or doubler");
+    check (rTrap.ok && rTrap.params[reverb_on] > 0.5 && rTrap.params[delay_on] > 0.5, "Trap at Effects 50 %: reverb and delay on");
+
+    // locks and intensity
+    LockSet lk;
+    lk.set (comp_threshold); lk.set (eq_hpf);
+    const auto rl = run (clean, set, lk);
+    check (rl.ok && rl.params[comp_threshold] == cur[comp_threshold] && rl.params[eq_hpf] == cur[eq_hpf], "locked parameters are not changed");
+    AutoMixSettings zero = set;
+    zero.intensity = 0;
+    const auto rz = run (clean, zero);
+    check (rz.ok && rz.params == cur, "intensity 0 % leaves every setting as it was");
+    AutoMixSettings half = set;
+    half.intensity = 50;
+    const auto rh50 = run (clean, half);
+    check (rh50.ok && std::abs (rh50.params[comp_threshold] - 0.5 * (cur[comp_threshold] + rh50.proposed[comp_threshold])) < 0.01,
+           "intensity 50 % lands half-way between the old and the proposed settings");
+
+    // silent input
+    AudioData silent;
+    silent.sampleRate = fs;
+    silent.channels = { std::vector<float> ((size_t) fs * 2, 0.0f) };
+    const auto rsil = run (silent, set);
+    check (! rsil.ok && ! rsil.error.empty(), "silent input is refused with a message");
+
+    if (! vocalFile.empty())
+    {
+        AudioData v;
+        if (loadAudio (juce::File (vocalFile), v))
+        {
+            const auto rv = run (v, set);
+            check (rv.ok && std::abs (rv.after.lufs + 18) < 1.0 && std::abs (rv.stats.avgCompGrDb - grTarget) < 2.0,
+                   "test vocal (synthetic file): " + std::to_string (rv.after.lufs) + " LUFS, comp GR " + std::to_string (rv.stats.avgCompGrDb) + " dB, " + std::to_string (rv.passes) + " passes");
+        }
+    }
+}
+
+static void autoMixReport (const std::string& file, int style, double character, double effects)
+{
+    AudioData v;
+    if (! loadAudio (juce::File (file), v)) { std::cout << "cannot read " << file << "\n"; return; }
+    AutoMixSettings st;
+    st.style = style; st.character = character; st.effects = effects;
+    const auto r = runAutoMix (v, defaultParams(), {}, st);
+    if (! r.ok) { std::cout << "Auto Mix failed: " << r.error << "\n"; return; }
+    for (auto& n : r.notes) std::cout << "  " << n << "\n";
+    std::cout << "  settings:\n";
+    for (int i = 0; i < kNumParams; ++i)
+        if (r.params[(size_t) i] != defaultParams()[(size_t) i]) std::cout << "    " << kParams[i].id << " = " << formatValue (i, r.params[(size_t) i]) << "\n";
+}
+
 static void testPresets()
 {
     std::cout << "\n[presets]\n";
@@ -1131,12 +1287,14 @@ int main (int argc, char** argv)
     if (a[0] == "--bench") bench();
     if (a[0] == "--stress") testStress();
     if (a[0] == "--modules") testModules();
+    if (a[0] == "--automix") { if (a.size() > 1 && a[1] != "-") { autoMixReport (a[1], a.size() > 2 ? std::stoi (a[2]) : 1, a.size() > 3 ? std::stod (a[3]) : 0.5, a.size() > 4 ? std::stod (a[4]) : 0.5); return 0; } testAutoMix (""); }
     if (a[0] == "--vocal" && a.size() > 1) testRealVocal (a[1]);
     if (a[0] == "--pitchreport") { pitchReport (a.size() > 1 ? a[1] : ""); return 0; }
     if (a[0] == "--all" && a.size() > 1)
     {
         testParity (a[1]); testPitch(); testRealtime(); testStress(); testModules(); testPresets(); bench();
         if (a.size() > 2) testRealVocal (a[2]);
+        testAutoMix (a.size() > 2 ? a[2] : "");
     }
     std::cout << "\n" << (failures == 0 ? "ALL TESTS PASSED" : std::to_string (failures) + " TEST(S) FAILED") << "\n";
     return failures == 0 ? 0 : 1;

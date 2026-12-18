@@ -17,6 +17,9 @@ public:
     virtual void showSettingsMenu (juce::Component& target) = 0;
     virtual void showInfo() = 0;
     virtual void setPage (int page) = 0;
+    virtual void openAutoMixPanel() = 0;
+    virtual void closeAutoMixPanel() = 0;
+    virtual bool isAutoMixPanelOpen() const = 0;
 };
 
 //==============================================================================
@@ -168,11 +171,13 @@ private:
 class MatchButton : public juce::Button
 {
 public:
-    explicit MatchButton (VocalMatcherProcessor& p) : juce::Button ("Match"), proc (p) { setMouseCursor (juce::MouseCursor::PointingHandCursor); }
+    MatchButton (VocalMatcherProcessor& p, bool autoMixButton = false)
+        : juce::Button (autoMixButton ? "Auto Mix" : "Match"), proc (p), isAutoMix (autoMixButton) { setMouseCursor (juce::MouseCursor::PointingHandCursor); }
     void paintButton (juce::Graphics&, bool over, bool down) override;
 
 private:
     VocalMatcherProcessor& proc;
+    bool isAutoMix;
 };
 
 class MatchBar : public juce::Component, public Refreshable
@@ -189,11 +194,57 @@ private:
     bool popupClick = false;
     VocalMatcherProcessor& proc;
     EditorHost& host;
-    MatchButton match;
+    MatchButton match, autoMix;
+    IconButton autoMixOptions { "automixoptions", Icon::chevronDown, "Auto Mix options: style, character, effects and the list of decisions" };
     HSlider intensity;
     PillButton slots[4] { PillButton ("A", PillButton::Kind::slot), PillButton ("B", PillButton::Kind::slot), PillButton ("C", PillButton::Kind::slot), PillButton ("D", PillButton::Kind::slot) };
     juce::String lastSig;
     juce::Rectangle<float> qualityArea, slotArea;
+};
+
+//==============================================================================
+/** 0..1 slider with text at both ends (Auto Mix Character / Effects). Not a host parameter. */
+class ValueSlider : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    ValueSlider (juce::String leftText, juce::String rightText) : left (std::move (leftText)), right (std::move (rightText))
+    {
+        setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
+    }
+    void setValue (float v) { value = juce::jlimit (0.0f, 1.0f, v); repaint(); }
+    float getValue() const { return value; }
+    std::function<void (float)> onChange;
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent& e) override { setFromX (e.position.x); }
+    void mouseDrag (const juce::MouseEvent& e) override { setFromX (e.position.x); }
+    void mouseDoubleClick (const juce::MouseEvent&) override { setValue (0.5f); if (onChange) onChange (value); }
+
+private:
+    juce::Rectangle<float> track() const;
+    void setFromX (float x);
+    juce::String left, right;
+    float value = 0.5f;
+};
+
+/** Auto Mix settings, actions and the explanation of every decision. Opens where the drawers open. */
+class AutoMixPanel : public juce::Component, public Refreshable
+{
+public:
+    AutoMixPanel (VocalMatcherProcessor&, EditorHost&);
+    void refresh() override;
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+private:
+    VocalMatcherProcessor& proc;
+    EditorHost& host;
+    juce::OwnedArray<PillButton> styles;
+    ValueSlider character { "Natural", "Aggressive" }, effects { "Dry", "Wet" };
+    PillButton run { "Run Auto Mix", PillButton::Kind::primary }, compare { "Before", PillButton::Kind::ghost }, undo { "Undo Auto Mix", PillButton::Kind::ghost };
+    IconButton close { "close", Icon::close, "Close" };
+    juce::TextEditor notes;
+    juce::String lastSig;
+    juce::Rectangle<int> styleRow, charRow, fxRow;
 };
 
 //==============================================================================

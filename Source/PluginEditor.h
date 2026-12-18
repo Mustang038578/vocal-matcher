@@ -29,6 +29,9 @@ public:
     void showSettingsMenu (juce::Component& target) override;
     void showInfo() override;
     void setPage (int page) override;
+    void openAutoMixPanel() override;
+    void closeAutoMixPanel() override;
+    bool isAutoMixPanelOpen() const override { return autoPanel != nullptr; }
 
 private:
     class Content : public juce::Component
@@ -65,6 +68,7 @@ private:
     juce::OwnedArray<vmui::ModuleCard> cards;
     vmui::Footer footer;
     std::unique_ptr<vmui::Drawer> drawer;
+    std::unique_ptr<vmui::AutoMixPanel> autoPanel;
     vmui::InfoOverlay overlay;
     std::unique_ptr<juce::FileChooser> chooser;
     std::vector<vmui::Refreshable*> refreshables;
