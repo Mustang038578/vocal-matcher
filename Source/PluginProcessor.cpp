@@ -167,6 +167,8 @@ VocalMatcherProcessor::VocalMatcherProcessor()
 
     engine.prepare (44100.0, 512);
     setLatencySamples (engine.getLatencySamples());
+    initStudio();
+    studio.prepare (44100.0, 512, engine.getLatencySamples());
     startTimerHz (30);
 
     // Test hook (Standalone): VOCALMATCHER_TEST_REF / VOCALMATCHER_TEST_TARGET load two files and press Match.
@@ -190,6 +192,7 @@ VocalMatcherProcessor::~VocalMatcherProcessor()
     alive->store (false);
     abortMatch.store (true);
     pool.removeAllJobs (true, 20000);
+    shutdownStudio();
 }
 
 juce::AudioProcessorParameter* VocalMatcherProcessor::getBypassParameter() const { return params[(size_t) global_bypass]; }
@@ -208,6 +211,7 @@ void VocalMatcherProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     engine.prepare (sampleRate, samplesPerBlock);
     engine.snapParams (getParams().data());
     setLatencySamples (engine.getLatencySamples());
+    studioPrepare (sampleRate, samplesPerBlock);
 }
 
 void VocalMatcherProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -240,6 +244,12 @@ void VocalMatcherProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     }
 
     for (int i = 0; i < kNumParams; ++i) paramBlock[(size_t) i] = raw[(size_t) i]->load (std::memory_order_relaxed);
+    if (isStudioAvailable())
+    {
+        // standalone: the input is the microphone; output = monitoring + beat / take playback (see core/Studio.h)
+        studio.process (buffer.getArrayOfWritePointers(), numIn, numOut, n, engine, paramBlock.data(), hostTempo.load(), sink.get());
+        return;
+    }
     engine.process (buffer.getArrayOfWritePointers(), juce::jmin (2, numOut), n, paramBlock.data(), hostTempo.load());
 }
 
@@ -691,8 +701,13 @@ void VocalMatcherProcessor::loadBeatFile (const juce::File& file)
     beatInfo.analysing = true;
     beatInfo.error.clear();
     setStatus ("Reading the beat " + file.getFileName() + "...");
-    pool.addJob ([this, file, a = alive]
+    const bool keepAudio = isStudioAvailable();
+    const double rate = currentSampleRate;
+    pool.addJob ([this, file, keepAudio, rate, a = alive]
     {
+        std::shared_ptr<AudioData> orig;
+        std::shared_ptr<const AudioData> play;
+        std::vector<float> ov;
         juce::AudioFormatManager fm;
         fm.registerBasicFormats();
         std::unique_ptr<juce::AudioFormatReader> reader (fm.createReaderFor (file));
@@ -701,9 +716,9 @@ void VocalMatcherProcessor::loadBeatFile (const juce::File& file)
         if (reader == nullptr) err = "Cannot open " + file.getFileName() + " (use WAV, AIFF, FLAC, MP3 or M4A).";
         else
         {
-            // the analysis uses up to 3 minutes; the audio is not kept (only the measurements)
+            // the analysis uses up to 3 minutes; in the standalone studio up to 10 minutes are kept for playback
             AudioData audio;
-            const int len = (int) juce::jmin (reader->lengthInSamples, (juce::int64) (reader->sampleRate * 180.0));
+            const int len = (int) juce::jmin (reader->lengthInSamples, (juce::int64) (reader->sampleRate * (keepAudio ? 600.0 : 180.0)));
             const int ch = (int) juce::jmin (2u, reader->numChannels);
             juce::AudioBuffer<float> buf (ch, juce::jmax (1, len));
             buf.clear();
@@ -713,8 +728,14 @@ void VocalMatcherProcessor::loadBeatFile (const juce::File& file)
             *ba = analyzeBeat (audio);
             ba->durationSec = (double) reader->lengthInSamples / reader->sampleRate;
             if (! ba->valid) err = file.getFileName() + " is silent or shorter than 4 seconds.";
+            if (keepAudio && err.isEmpty())
+            {
+                orig = std::make_shared<AudioData> (std::move (audio));
+                play = resampledForStudio (*orig, rate);
+                ov = studioOverview (*play);
+            }
         }
-        juce::MessageManager::callAsync ([this, file, ba, err, a]
+        juce::MessageManager::callAsync ([this, file, ba, err, orig, play, ov, rate, a]
         {
             if (! a->load()) return;
             beatInfo.analysing = false;
@@ -722,6 +743,10 @@ void VocalMatcherProcessor::loadBeatFile (const juce::File& file)
             if (pendingBeatBpm > 0 && std::abs (ba->bpmAlternative - pendingBeatBpm) < 0.5) std::swap (ba->bpm, ba->bpmAlternative);
             pendingBeatBpm = 0;
             beatAnalysis = ba;
+            beatOriginal = orig;
+            beatPlay = play;
+            beatOverview = ov;
+            if (play != nullptr) { studioRate = rate; studio.setBeat (play); }
             beatInfo.name = file.getFileName();
             beatInfo.path = file.getFullPathName();
             updateBeatInfo();
@@ -765,6 +790,10 @@ void VocalMatcherProcessor::clearBeat()
     beatInfo = BeatInfo();
     beatAnalysis.reset();
     pendingBeatBpm = 0;
+    beatOriginal.reset();
+    beatPlay.reset();
+    beatOverview.clear();
+    studio.setBeat (nullptr);
     sendChangeMessageAsync();
 }
 
@@ -1041,6 +1070,7 @@ void VocalMatcherProcessor::getStateInformation (juce::MemoryBlock& destData)
     s.setProperty ("autoMixCharacter", autoMixPrefs.character, nullptr);
     s.setProperty ("autoMixEffects", autoMixPrefs.effects, nullptr);
     s.setProperty ("autoMixBalance", autoMixPrefs.balanceDb, nullptr);
+    saveStudioState (s);
     if (beatInfo.loaded || pendingBeatBpm > 0)
     {
         juce::ValueTree t ("Beat");
@@ -1145,6 +1175,7 @@ void VocalMatcherProcessor::setStateInformation (const void* data, int sizeInByt
     autoMixPrefs.character = juce::jlimit (0.0f, 1.0f, (float) s.getProperty ("autoMixCharacter", 0.5f));
     autoMixPrefs.effects = juce::jlimit (0.0f, 1.0f, (float) s.getProperty ("autoMixEffects", 0.5f));
     autoMixPrefs.balanceDb = juce::jlimit (-6.0f, 6.0f, (float) s.getProperty ("autoMixBalance", 0.0f));
+    loadStudioState (s);
     clearBeat();
     if (auto bt = s.getChildWithName ("Beat"); bt.isValid())
     {

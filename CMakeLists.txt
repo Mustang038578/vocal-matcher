@@ -33,7 +33,8 @@ add_library(VMCore STATIC
     Source/core/Analysis.cpp
     Source/core/Match.cpp
     Source/core/AutoMix.cpp
-    Source/core/Beat.cpp)
+    Source/core/Beat.cpp
+    Source/core/Studio.cpp)
 target_include_directories(VMCore PUBLIC Source)
 set_target_properties(VMCore PROPERTIES POSITION_INDEPENDENT_CODE ON)
 if(MSVC)
@@ -80,10 +81,12 @@ juce_add_plugin(VocalMatcher
 
 target_sources(VocalMatcher PRIVATE
     Source/PluginProcessor.cpp
+    Source/PluginStudio.cpp
     Source/PluginEditor.cpp
     Source/ui/LookAndFeel.cpp
     Source/ui/Widgets.cpp
-    Source/ui/Panels.cpp)
+    Source/ui/Panels.cpp
+    Source/ui/StudioPanel.cpp)
 
 set(VM_DEFINES
     JUCE_WEB_BROWSER=0
@@ -130,10 +133,12 @@ if(VM_BUILD_APPTESTS)
     target_sources(VocalMatcherAppTests PRIVATE
         Tests/AppTests.cpp
         Source/PluginProcessor.cpp
+        Source/PluginStudio.cpp
         Source/PluginEditor.cpp
         Source/ui/LookAndFeel.cpp
         Source/ui/Widgets.cpp
-        Source/ui/Panels.cpp)
+        Source/ui/Panels.cpp
+        Source/ui/StudioPanel.cpp)
     target_compile_definitions(VocalMatcherAppTests PRIVATE ${VM_DEFINES}
         JUCE_APPLICATION_NAME_STRING="VocalMatcherAppTests"
         JUCE_APPLICATION_VERSION_STRING="2.1.0"

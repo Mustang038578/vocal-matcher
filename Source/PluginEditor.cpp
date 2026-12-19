@@ -1,7 +1,50 @@
 #include "PluginEditor.h"
+#if JucePlugin_Build_Standalone
+ #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
+#endif
 
 using namespace vmui;
 using Source = VocalMatcherProcessor::Source;
+
+namespace
+{
+/** In the standalone app, give the processor the device dialog and the device facts the studio needs.
+    Inside a DAW (VST3 / AU) nothing is installed: the host owns the audio devices. */
+void installStandaloneBridge (VocalMatcherProcessor& proc)
+{
+#if JucePlugin_Build_Standalone
+    if (proc.wrapperType != juce::AudioProcessor::wrapperType_Standalone) return;
+    auto* holder = juce::StandalonePluginHolder::getInstance();
+    if (holder == nullptr) return;
+    proc.showDeviceSettings = [] { if (auto* h = juce::StandalonePluginHolder::getInstance()) h->showAudioSettingsDialog(); };
+    proc.deviceInfo = []
+    {
+        DeviceInfo d;
+        auto* h = juce::StandalonePluginHolder::getInstance();
+        if (h == nullptr) return d;
+        auto* dev = h->deviceManager.getCurrentAudioDevice();
+        if (dev == nullptr) return d;
+        const auto setup = h->deviceManager.getAudioDeviceSetup();
+        d.valid = true;
+        d.name = dev->getName();
+        d.inputName = setup.inputDeviceName;
+        d.outputName = setup.outputDeviceName;
+        d.sampleRate = dev->getCurrentSampleRate();
+        d.blockSize = dev->getCurrentBufferSizeSamples();
+        d.inputLatency = dev->getInputLatencyInSamples();
+        d.outputLatency = dev->getOutputLatencyInSamples();
+        d.numInputs = dev->getActiveInputChannels().countNumberOfSetBits();
+        d.inputMuted = (bool) h->getMuteInputValue().getValue();
+        return d;
+    };
+    // JUCE mutes the input by default (feedback protection). The studio needs the input to record; what is heard
+    // from the microphone is chosen by the studio's Monitor setting, which starts at Off.
+    holder->getMuteInputValue().setValue (false);
+#else
+    juce::ignoreUnused (proc);
+#endif
+}
+} // namespace
 
 //==============================================================================
 void VocalMatcherEditor::Content::paint (juce::Graphics& g)
@@ -35,6 +78,7 @@ void VocalMatcherEditor::Content::resized()
     e.footer.setBounds (0, 668, baseWidth, 44);
     if (e.drawer != nullptr) e.drawer->setBounds (24, 660 - e.drawer->preferredHeight(), 992, e.drawer->preferredHeight());
     if (e.autoPanel != nullptr) e.autoPanel->setBounds (24, 660 - 332, 992, 332);
+    if (e.studioPanel != nullptr) e.studioPanel->setBounds (24, 268, 992, 392);
     e.overlay.setBounds (getLocalBounds());
 }
 
@@ -61,6 +105,7 @@ VocalMatcherEditor::VocalMatcherEditor (VocalMatcherProcessor& p)
     for (Refreshable* r : std::initializer_list<Refreshable*> { &header, &refCard, &tgtCard, &matchBar, &tabs, &footer }) refreshables.push_back (r);
     updatePageVisibility();
 
+    installStandaloneBridge (p);
     setWantsKeyboardFocus (true);
     setResizable (true, true);
     if (auto* c = getConstrainer())
@@ -81,6 +126,7 @@ VocalMatcherEditor::~VocalMatcherEditor()
     proc.changes.removeChangeListener (this);
     drawer.reset();
     autoPanel.reset();
+    studioPanel.reset();
     juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
     tooltips.setLookAndFeel (nullptr);
     setLookAndFeel (nullptr);
@@ -102,6 +148,7 @@ void VocalMatcherEditor::timerCallback()
     for (auto* r : refreshables) r->refresh();
     if (drawer != nullptr) drawer->refresh();
     if (autoPanel != nullptr) autoPanel->refresh();
+    if (studioPanel != nullptr) studioPanel->refresh();
     if (proc.isMatching()) matchBar.repaint();
 }
 
@@ -112,6 +159,7 @@ void VocalMatcherEditor::refreshAll()
     for (auto* r : refreshables) r->refresh();
     if (drawer != nullptr) drawer->refresh();
     if (autoPanel != nullptr) autoPanel->refresh();
+    if (studioPanel != nullptr) studioPanel->refresh();
     tabs.repaint();
     for (auto* c : cards) c->repaint();
 }
@@ -136,6 +184,7 @@ void VocalMatcherEditor::openDrawer (int spec)
 {
     if (drawer != nullptr && drawer->getSpecIndex() == spec) { closeDrawer(); return; }
     autoPanel.reset();
+    studioPanel.reset();
     drawer = std::make_unique<Drawer> (proc, *this, spec);
     content.addAndMakeVisible (*drawer);
     drawer->setBounds (24, 660 - drawer->preferredHeight(), 992, drawer->preferredHeight());
@@ -147,6 +196,7 @@ void VocalMatcherEditor::openAutoMixPanel()
 {
     if (autoPanel != nullptr) return;
     drawer.reset();
+    studioPanel.reset();
     autoPanel = std::make_unique<AutoMixPanel> (proc, *this);
     content.addAndMakeVisible (*autoPanel);
     autoPanel->setBounds (24, 660 - 332, 992, 332);
@@ -158,6 +208,25 @@ void VocalMatcherEditor::closeAutoMixPanel()
 {
     if (autoPanel == nullptr) return;
     autoPanel.reset();
+    refreshAll();
+}
+
+void VocalMatcherEditor::openStudio()
+{
+    if (studioPanel != nullptr || ! proc.isStudioAvailable()) return;
+    drawer.reset();
+    autoPanel.reset();
+    studioPanel = std::make_unique<StudioPanel> (proc, *this);
+    content.addAndMakeVisible (*studioPanel);
+    studioPanel->setBounds (24, 268, 992, 392);
+    if (overlay.isVisible()) overlay.toFront (false);
+    refreshAll();
+}
+
+void VocalMatcherEditor::closeStudio()
+{
+    if (studioPanel == nullptr) return;
+    studioPanel.reset();
     refreshAll();
 }
 
@@ -176,7 +245,14 @@ bool VocalMatcherEditor::keyPressed (const juce::KeyPress& k)
         if (overlay.isVisible()) { overlay.setVisible (false); return true; }
         if (drawer != nullptr) { closeDrawer(); return true; }
         if (autoPanel != nullptr) { closeAutoMixPanel(); return true; }
+        if (studioPanel != nullptr) { closeStudio(); return true; }
         return false;
+    }
+    if (studioPanel != nullptr && k.getKeyCode() == juce::KeyPress::spaceKey && ! mods.isAnyModifierKeyDown())
+    {
+        if (proc.getStudio().isRecording()) proc.studioStop();
+        else proc.studioPlay();
+        return true;
     }
     if (mods.isCommandDown() && (k.getKeyCode() == 'Z' || k.getKeyCode() == 'z'))
     {

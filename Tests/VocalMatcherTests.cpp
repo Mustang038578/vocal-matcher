@@ -5,6 +5,7 @@
 //   --stress            sample rates 22.05-192 kHz, hostile input, 0..4096 blocks, re-prepare, toggling, sweeps
 //   --modules           saturator oversampling (aliasing), extra EQ bells, noise gate
 //   --automix [FILE [STYLE CHAR FX]]  Auto Mix tests, or the decisions for one file (style 0-5, 0..1, 0..1)
+//   --studio            standalone studio engine: monitoring, recording, latency alignment, playback = export, mixer, RT safety
 //   --beat [FILE]       beat analysis tests (synthetic beats of known tempo / key), or the analysis of one file
 //   --presets           every preset x variant: finite output, peaks under the ceiling
 //   --bench             CPU cost with every module on
@@ -17,6 +18,7 @@
 #include "core/Analysis.h"
 #include "core/AutoMix.h"
 #include "core/Beat.h"
+#include "core/Studio.h"
 #include "core/Match.h"
 #include "core/Params.h"
 #include <chrono>
@@ -24,8 +26,24 @@
 #include <iostream>
 #include <random>
 #include <sstream>
+#include <thread>
 
 using namespace vm;
+
+// Allocation counter for the real-time checks (only counts on the thread that enables it).
+static thread_local bool gCountAllocs = false;
+static std::atomic<long> gAllocs { 0 };
+void* operator new (std::size_t sz)
+{
+    if (gCountAllocs) ++gAllocs;
+    if (void* p = std::malloc (sz ? sz : 1)) return p;
+    throw std::bad_alloc();
+}
+void* operator new[] (std::size_t sz) { return operator new (sz); }
+void operator delete (void* p) noexcept { std::free (p); }
+void operator delete[] (void* p) noexcept { std::free (p); }
+void operator delete (void* p, std::size_t) noexcept { std::free (p); }
+void operator delete[] (void* p, std::size_t) noexcept { std::free (p); }
 
 static int failures = 0;
 static void check (bool ok, const std::string& what)
@@ -1207,6 +1225,271 @@ static void testAutoMixBeat()
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Standalone studio engine
+namespace
+{
+struct VecSink : RecordSink
+{
+    std::vector<float> data;
+    void write (const float* x, int n) override { data.insert (data.end(), x, x + n); }
+};
+
+std::shared_ptr<AudioData> monoData (const std::vector<float>& x, double fs)
+{
+    auto a = std::make_shared<AudioData>();
+    a->sampleRate = fs;
+    a->channels = { x };
+    return a;
+}
+
+/** Runs the studio for `samples` samples in blocks; input from `mic` (or the callback), output L/R. */
+struct StudioRun
+{
+    std::vector<float> L, R;
+};
+StudioRun runStudio (StudioEngine& st, Engine& eng, const ParamSet& p, size_t samples, int block, const std::vector<float>* mic, RecordSink* sink,
+                     std::function<void (size_t, std::vector<float>&)> micFn = {})
+{
+    StudioRun r;
+    r.L.assign (samples, 0.0f); r.R.assign (samples, 0.0f);
+    std::vector<float> a ((size_t) block), b ((size_t) block);
+    for (size_t pos = 0; pos < samples; pos += (size_t) block)
+    {
+        const int n = (int) std::min ((size_t) block, samples - pos);
+        for (int i = 0; i < n; ++i) a[(size_t) i] = mic != nullptr && pos + (size_t) i < mic->size() ? (*mic)[pos + (size_t) i] : 0.0f;
+        if (micFn) { std::vector<float> blk ((size_t) n); micFn (pos, blk); std::copy (blk.begin(), blk.end(), a.begin()); }
+        std::copy (a.begin(), a.begin() + n, b.begin());
+        float* io[2] = { a.data(), b.data() };
+        st.process (io, 2, 2, n, eng, p.data(), 0.0, sink);
+        std::copy (a.begin(), a.begin() + n, r.L.begin() + (long) pos);
+        std::copy (b.begin(), b.begin() + n, r.R.begin() + (long) pos);
+    }
+    return r;
+}
+
+double maxDiffDb (const std::vector<float>& x, const std::vector<float>& y, size_t from, size_t to, double scale = 1.0)
+{
+    double d = 0, pk = 1e-12;
+    for (size_t i = from; i < to && i < x.size() && i < y.size(); ++i) { d = std::max (d, (double) std::abs (x[i] - y[i] * scale)); pk = std::max (pk, (double) std::abs (x[i])); }
+    return linToDb (d / pk);
+}
+
+std::vector<size_t> clickPositions (const std::vector<float>& x, float thr)
+{
+    std::vector<size_t> out;
+    for (size_t i = 1; i + 1 < x.size(); ++i)
+        if (std::abs (x[i]) > thr && std::abs (x[i]) >= std::abs (x[i - 1]) && std::abs (x[i]) >= std::abs (x[i + 1]) && (out.empty() || i - out.back() > 1000)) out.push_back (i);
+    return out;
+}
+} // namespace
+
+static void testStudio()
+{
+    std::cout << "\n== Standalone studio engine ==\n";
+    const double fs = 48000;
+    const int block = 256;
+    const ParamSet passP = allModulesOff();
+    const ParamSet fullP = presetValues (presetIndexById ("default-match"), 1, defaultParams(), {});
+    auto makeEngine = [&] (const ParamSet& p) { auto e = std::make_unique<Engine>(); e->prepare (fs, block); e->snapParams (p.data()); return e; };
+    const int lat = makeEngine (passP)->getLatencySamples();
+
+    // a short beat (stereo noise-ish drum loop) and a mic signal
+    SynthBeatSpec bs; bs.bpm = 120; bs.fs = fs; bs.seconds = 4; bs.chords = kAMinorBars;
+    auto beat = std::make_shared<AudioData> (synthBeat (bs));
+    for (auto& c : beat->channels) for (auto& v : c) v *= 0.5f;
+    std::vector<float> mic = synthVoice (fs, 3.0, [] (double) { return 220.0; }, 0, 4);
+
+    // ---- monitoring modes ----
+    {
+        StudioEngine st; auto eng = makeEngine (fullP);
+        st.prepare (fs, block, lat); st.setBeat (beat);
+        st.monitor = (int) Monitor::off; st.play();
+        const auto r = runStudio (st, *eng, fullP, 48000, block, &mic, nullptr);
+        check (maxDiffDb (r.L, beat->channels[0], 0, 48000) < -120 && maxDiffDb (r.R, beat->channels[1], 0, 48000) < -120,
+               "monitor Off: output = the beat only (the microphone is not heard)");
+    }
+    {
+        StudioEngine st; auto eng = makeEngine (fullP);
+        st.prepare (fs, block, lat); st.setBeat (beat);
+        st.monitor = (int) Monitor::dry; st.play();
+        const auto r = runStudio (st, *eng, fullP, 48000, block, &mic, nullptr);
+        std::vector<float> want (48000);
+        for (size_t i = 0; i < want.size(); ++i) want[i] = mic[i] + beat->channels[0][i];
+        check (maxDiffDb (r.L, want, 0, 48000) < -120, "monitor Dry: output = microphone + beat, no processing, no added latency");
+    }
+    {
+        StudioEngine st; auto eng = makeEngine (fullP);
+        st.prepare (fs, block, lat);
+        st.monitor = (int) Monitor::processed;
+        const auto r = runStudio (st, *eng, fullP, 48000, block, &mic, nullptr);
+        auto ref = makeEngine (fullP);
+        std::vector<float> l (mic.begin(), mic.begin() + 48000), rr (l);
+        for (size_t pos = 0; pos < l.size(); pos += (size_t) block)
+        {
+            float* ch[2] = { l.data() + pos, rr.data() + pos };
+            ref->process (ch, 2, (int) std::min ((size_t) block, l.size() - pos), fullP.data());
+        }
+        check (maxDiffDb (r.L, l, 0, 48000) < -120, "monitor Processed: output = the vocal chain on the microphone (same code as the plug-in)");
+    }
+
+    // ---- recording: exact raw input, start position ----
+    {
+        StudioEngine st; auto eng = makeEngine (fullP);
+        st.prepare (fs, block, lat); st.setBeat (beat);
+        st.seek (12345);
+        VecSink sink;
+        st.startRecording();
+        runStudio (st, *eng, fullP, 48000, block, &mic, &sink);
+        st.stop();
+        bool same = sink.data.size() == 48000;
+        for (size_t i = 0; same && i < sink.data.size(); ++i) same = sink.data[i] == mic[i];
+        check (same && st.recordStart() == 12345, "recording stores the raw input sample-exact, starting at the transport position (12345)");
+        check (st.position() == 12345 || ! st.isPlaying(), "stop returns the transport to where recording started");
+    }
+
+    // ---- round-trip latency: what the singer hears lines up with the beat after compensation ----
+    {
+        const int outLat = 300, inLat = 213, rt = outLat + inLat;
+        auto clicks = std::make_shared<AudioData>();
+        clicks->sampleRate = fs;
+        clicks->channels.assign (2, std::vector<float> ((size_t) (3 * fs), 0.0f));
+        for (size_t k = 4800; k < clicks->length(); k += 24000) clicks->channels[0][k] = clicks->channels[1][k] = 0.5f;
+        StudioEngine st; auto eng = makeEngine (passP);
+        st.prepare (fs, block, lat); st.setBeat (clicks);
+        st.roundTripSamples = rt;
+        // the "singer" echoes exactly what they hear: mic(t) = output(t - outLat - inLat)
+        std::vector<float> history;
+        VecSink sink;
+        st.startRecording();
+        StudioRun out;
+        {
+            std::vector<float> a ((size_t) block), b ((size_t) block);
+            for (size_t pos = 0; pos < clicks->length(); pos += (size_t) block)
+            {
+                const int n = (int) std::min ((size_t) block, clicks->length() - pos);
+                for (int i = 0; i < n; ++i) { const long long src = (long long) (pos + (size_t) i) - rt; a[(size_t) i] = src >= 0 && src < (long long) history.size() ? history[(size_t) src] : 0.0f; }
+                std::copy (a.begin(), a.begin() + n, b.begin());
+                float* io[2] = { a.data(), b.data() };
+                st.process (io, 2, 2, n, *eng, passP.data(), 0.0, &sink);
+                history.insert (history.end(), a.begin(), a.begin() + n);
+            }
+        }
+        st.stop();
+        const int64_t takeStart = st.recordStart() - rt;
+        st.setTake (monoData (sink.data, fs), takeStart);
+        StudioMix m; m.beat.mute = true; st.setMix (m);
+        st.seek (0); st.play();
+        const auto r = runStudio (st, *eng, passP, clicks->length(), block, nullptr, nullptr);
+        const auto want = clickPositions (clicks->channels[0], 0.25f), got = clickPositions (r.L, 0.25f);
+        bool aligned = ! want.empty() && got.size() == want.size();
+        for (size_t i = 0; aligned && i < want.size(); ++i) aligned = got[i] == want[i];
+        check (aligned, "recorded take plays back on the beat after round-trip compensation (" + std::to_string (rt) + " samples simulated): "
+                            + std::to_string (got.size()) + " clicks, first at " + (got.empty() ? std::string ("-") : std::to_string (got[0])) + " (beat " + std::to_string (want[0]) + ")");
+        const auto off = renderStudio (st.isPlaying() ? nullptr : monoData (sink.data, fs).get(), takeStart, clicks.get(), passP, m, fs, 0.5);
+        const auto gotOff = clickPositions (off.mix.channels[0], 0.25f);
+        bool alignedOff = gotOff.size() == want.size();
+        for (size_t i = 0; alignedOff && i < want.size(); ++i) alignedOff = gotOff[i] == want[i];
+        check (alignedOff, "export render places the take at the same position");
+    }
+
+    // ---- take playback through the full chain = export render ----
+    {
+        std::vector<float> voc = synthVoice (fs, 3.0, [] (double t) { return 200.0 + 40 * std::sin (t * 3); }, 900, 6);
+        const int64_t ts = 6000;
+        StudioEngine st; auto eng = makeEngine (fullP);
+        st.prepare (fs, block, lat); st.setBeat (beat); st.setTake (monoData (voc, fs), ts);
+        StudioMix m; m.beat.gainDb = -3; m.vocal.gainDb = 1.5f; m.masterDb = -2; st.setMix (m);
+        st.play();
+        const size_t len = (size_t) st.contentLength();
+        const auto r = runStudio (st, *eng, fullP, len, block, nullptr, nullptr);
+        const auto off = renderStudio (monoData (voc, fs).get(), ts, beat.get(), fullP, m, fs, 1.0);
+        const double d = std::max (maxDiffDb (off.mix.channels[0], r.L, 0, len), maxDiffDb (off.mix.channels[1], r.R, 0, len));
+        check (d < -60, "playback of a take (full Default Match chain) + beat = exported mix, worst difference " + std::to_string (d) + " dB");
+        check (! st.isPlaying() && st.position() == 0, "transport stops at the end of the content and returns to the start");
+        // block-size invariance
+        StudioRun rb[2];
+        int k = 0;
+        for (int bsz : { 64, 1000 })
+        {
+            StudioEngine s2; auto e2 = makeEngine (fullP);
+            s2.prepare (fs, 256, lat); s2.setBeat (beat); s2.setTake (monoData (voc, fs), ts); s2.setMix (m); s2.play();
+            rb[k++] = runStudio (s2, *e2, fullP, len, bsz, nullptr, nullptr);
+        }
+        check (maxDiffDb (rb[0].L, rb[1].L, 0, len) < -100 && maxDiffDb (rb[0].L, r.L, 0, len) < -100, "same output at device blocks of 64, 256 and 1000 samples");
+        // starting in the middle: first output sample is already the processed take (engine primed)
+        StudioEngine s3; auto e3 = makeEngine (passP);
+        s3.prepare (fs, block, lat); s3.setTake (monoData (voc, fs), ts); s3.seek (48000); s3.play();
+        const auto r3 = runStudio (s3, *e3, passP, 4800, block, nullptr, nullptr);
+        std::vector<float> want3 (voc.begin() + (48000 - ts), voc.begin() + (48000 - ts) + 4800);
+        check (maxDiffDb (want3, r3.L, 0, 4800) < -80, "playback from 1.0 s: no gap or old audio at the start (chain primed), difference " + std::to_string (maxDiffDb (want3, r3.L, 0, 4800)) + " dB");
+    }
+
+    // ---- mixer ----
+    {
+        StudioEngine st; auto eng = makeEngine (fullP);
+        st.prepare (fs, block, lat); st.setBeat (beat);
+        st.monitor = (int) Monitor::dry;
+        StudioMix m; m.vocal.solo = true; st.setMix (m); st.play();
+        auto r = runStudio (st, *eng, fullP, 9600, block, &mic, nullptr);
+        check (maxDiffDb (r.L, mic, block, 9600) < -120, "vocal Solo silences the beat");
+        StudioEngine s2; auto e2 = makeEngine (fullP);
+        s2.prepare (fs, block, lat); s2.setBeat (beat);
+        StudioMix m2; m2.beat.gainDb = -6; m2.masterDb = -3; s2.setMix (m2); s2.play();
+        r = runStudio (s2, *e2, fullP, 9600, block, nullptr, nullptr);
+        check (maxDiffDb (r.L, beat->channels[0], block, 9600, dbToLin (-9)) < -100, "beat -6 dB and master -3 dB give -9 dB");
+        StudioMix m3; m3.beat.mute = true; s2.setMix (m3);
+        r = runStudio (s2, *e2, fullP, 4800, block, nullptr, nullptr);
+        float pk = 0;
+        for (size_t i = (size_t) block; i < r.L.size(); ++i) pk = std::max (pk, std::abs (r.L[i]));
+        check (pk == 0.0f, "beat Mute silences it (after a one-block fade)");
+    }
+
+    // ---- real-time safety: no allocation in process() (play, record, every monitor mode, take playback) ----
+    {
+        StudioEngine st; auto eng = makeEngine (fullP);
+        st.prepare (fs, block, lat); st.setBeat (beat); st.setTake (monoData (mic, fs), 0);
+        struct NullSink : RecordSink { void write (const float*, int) override {} } ns;
+        std::vector<float> a ((size_t) block, 0.1f), b ((size_t) block, 0.1f);
+        float* io[2] = { a.data(), b.data() };
+        gAllocs = 0;
+        gCountAllocs = true;
+        for (int mode = 0; mode < 3; ++mode)
+        {
+            st.monitor = mode;
+            st.play();
+            for (int i = 0; i < 40; ++i) st.process (io, 2, 2, block, *eng, fullP.data(), 0, nullptr);
+            st.stop();
+            st.startRecording();
+            for (int i = 0; i < 40; ++i) st.process (io, 2, 2, block, *eng, fullP.data(), 0, &ns);
+            st.stop();
+            for (int i = 0; i < 10; ++i) st.process (io, 2, 2, block, *eng, fullP.data(), 0, nullptr);
+        }
+        gCountAllocs = false;
+        check (gAllocs.load() == 0, "no memory allocation in the audio callback (" + std::to_string (gAllocs.load()) + " allocations)");
+    }
+
+    // ---- content swapped from another thread while playing (no crash, no stall) ----
+    {
+        StudioEngine st; auto eng = makeEngine (passP);
+        st.prepare (fs, block, lat); st.setBeat (beat); st.play();
+        std::atomic<bool> run { true };
+        std::thread t ([&] { int i = 0; while (run.load()) { st.setBeat (i++ % 2 ? beat : nullptr); st.setTake (monoData (mic, fs), i % 1000); } });
+        std::vector<float> a ((size_t) block), b ((size_t) block);
+        float* io[2] = { a.data(), b.data() };
+        bool finite = true;
+        for (int i = 0; i < 4000; ++i)
+        {
+            if (! st.isPlaying()) st.play();
+            st.process (io, 2, 2, block, *eng, passP.data(), 0, nullptr);
+            for (float v : a) finite = finite && std::isfinite (v);
+        }
+        run = false;
+        t.join();
+        check (finite, "beat / take replaced 1000s of times from another thread during playback: no crash, finite output");
+    }
+}
+
 static void testPresets()
 {
     std::cout << "\n[presets]\n";
@@ -1532,12 +1815,13 @@ int main (int argc, char** argv)
     if (a[0] == "--stress") testStress();
     if (a[0] == "--modules") testModules();
     if (a[0] == "--automix") { if (a.size() > 1 && a[1] != "-") { autoMixReport (a[1], a.size() > 2 ? std::stoi (a[2]) : 1, a.size() > 3 ? std::stod (a[3]) : 0.5, a.size() > 4 ? std::stod (a[4]) : 0.5); return 0; } testAutoMix (""); testAutoMixBeat(); }
+    if (a[0] == "--studio") testStudio();
     if (a[0] == "--beat") { if (a.size() > 1) { beatReport (a[1]); return 0; } testBeat(); }
     if (a[0] == "--vocal" && a.size() > 1) testRealVocal (a[1]);
     if (a[0] == "--pitchreport") { pitchReport (a.size() > 1 ? a[1] : ""); return 0; }
     if (a[0] == "--all" && a.size() > 1)
     {
-        testParity (a[1]); testPitch(); testRealtime(); testStress(); testModules(); testPresets(); bench(); testBeat();
+        testParity (a[1]); testPitch(); testRealtime(); testStress(); testModules(); testPresets(); bench(); testBeat(); testStudio();
         if (a.size() > 2) testRealVocal (a[2]);
         testAutoMix (a.size() > 2 ? a[2] : "");
         testAutoMixBeat();

@@ -7,6 +7,7 @@
 #include "core/AutoMix.h"
 #include "core/Match.h"
 #include "core/Params.h"
+#include "core/Studio.h"
 #include <optional>
 
 /** Display data for one analysed source (reference or your vocal). */
@@ -56,6 +57,31 @@ struct AutoMixPrefs
     int style = vm::kStylePop;
     float character = 0.5f, effects = 0.5f;
     float balanceDb = 0.0f;   // vocal loudness re the beat (-6..+6 dB), used when a beat is loaded
+};
+
+/** Resample to the device rate (windowed sinc, delay-compensated) / waveform overview (peak per 20 ms). */
+std::shared_ptr<const vm::AudioData> resampledForStudio (const vm::AudioData& in, double rate);
+std::vector<float> studioOverview (const vm::AudioData& a);
+
+/** One recorded take of the standalone studio (a WAV file in the session folder; never modified). */
+struct TakeInfo
+{
+    juce::String name;
+    juce::File file;
+    double startSec = 0;      // position on the beat's timeline (after latency compensation; can be < 0)
+    double lengthSec = 0;
+    bool missing = false;     // file not found when the session was reopened
+};
+
+/** Audio device facts for the studio, supplied by the standalone app (empty in a DAW / tests). */
+struct DeviceInfo
+{
+    bool valid = false;
+    juce::String name, inputName, outputName;
+    double sampleRate = 0;
+    int blockSize = 0, inputLatency = 0, outputLatency = 0;   // samples, as reported by the driver
+    int numInputs = 0;
+    bool inputMuted = false;  // the standalone app's "Mute audio input" option
 };
 
 class VocalMatcherProcessor : public juce::AudioProcessor,
@@ -188,6 +214,45 @@ public:
     void setCompareBefore (bool before);
     bool isComparingBefore() const { return comparingBefore; }
 
+    // ---- Standalone studio (record / takes / beat playback / monitoring / mixer / export) ----
+    // Active only in the standalone app (or when forced by the self-test). In a DAW the plug-in only
+    // processes the audio the host gives it and never opens audio devices.
+    bool isStudioAvailable() const { return studioForced || wrapperType == wrapperType_Standalone; }
+    void forceStudioForTests (bool on) { studioForced = on; }
+    vm::StudioEngine& getStudio() { return studio; }
+    void studioPlay();
+    void studioStop();
+    void studioRecord();
+    void studioSeekSeconds (double sec);
+    bool canRecord (juce::String* whyNot = nullptr) const;
+    double studioPositionSec() const { return (double) studio.position() / juce::jmax (1.0, currentSampleRate); }
+    double studioLengthSec() const { return (double) studio.contentLength() / juce::jmax (1.0, currentSampleRate); }
+    const std::vector<TakeInfo>& getTakes() const { return takes; }
+    int getActiveTake() const { return activeTake; }
+    void selectTake (int index);        // plays it and makes it YOUR VOCAL (for Match / Auto Mix)
+    void removeTake (int index);        // removes it from the session; the WAV file is kept
+    juce::File getSessionFolder() const { return sessionFolder; }
+    void newSession();                  // next recording goes to a new folder
+    static juce::File defaultSessionsRoot();
+    void setSessionsRootForTests (const juce::File& f) { sessionsRoot = f; }
+    void exportStudio();                // background: <session>/Exports/<name> - Mix.wav and - Vocal.wav
+    bool isExporting() const { return exporting.load(); }
+    juce::File lastExportMix, lastExportVocal;
+    void setMonitor (vm::Monitor m);
+    vm::Monitor getMonitor() const { return (vm::Monitor) studio.monitor.load(); }
+    void setStudioMix (const vm::StudioMix& m) { studio.setMix (m); }
+    vm::StudioMix getStudioMix() const { return studio.getMix(); }
+    float latencyOffsetMs = 0;          // added to the driver's round trip (positive = take moves earlier)
+    int roundTripSamples() const;
+    // the standalone app installs these (device dialog, device facts)
+    std::function<void()> showDeviceSettings;
+    std::function<DeviceInfo()> deviceInfo;
+    // waveform overviews for the editor (peak per bucket, 0..1)
+    const std::vector<float>& getBeatOverview() const { return beatOverview; }
+    const std::vector<float>& getTakeOverview() const { return takeOverview; }
+    double getTakeStartSec() const { return activeTake >= 0 && activeTake < (int) takes.size() ? takes[(size_t) activeTake].startSec : 0.0; }
+    bool recordDropped() const { return droppedSamples.load() > 0; }
+
     // Status line + change notifications for the editor
     juce::String getStatus() const { return status; }
     juce::ChangeBroadcaster changes;
@@ -242,6 +307,35 @@ private:
     std::shared_ptr<const vm::BeatAnalysis> beatAnalysis;
     float pendingBeatBpm = 0;          // tempo choice to restore after a session reload
     void updateBeatInfo();
+
+    // studio
+    struct StudioSink;
+    friend struct StudioSink;
+    vm::StudioEngine studio;
+    bool studioForced = false;
+    std::shared_ptr<const vm::AudioData> beatOriginal, beatPlay, takePlay;   // beatPlay / takePlay at the device rate
+    std::vector<TakeInfo> takes;
+    int activeTake = -1;
+    juce::File sessionFolder, sessionsRoot;
+    juce::TimeSliceThread writerThread { "VocalMatcher recorder" };
+    std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> recWriter;
+    juce::SpinLock writerLock;
+    juce::File recFile;
+    int recRoundTrip = 0;
+    std::atomic<long long> droppedSamples { 0 };
+    std::atomic<bool> exporting { false };
+    std::vector<float> beatOverview, takeOverview;
+    std::unique_ptr<vm::RecordSink> sink;
+    double studioRate = 0;              // rate beatPlay / takePlay were made for
+    void initStudio();
+    void shutdownStudio();
+    void studioPrepare (double sampleRate, int block);
+    void rebuildStudioContent();        // resample beat / active take to the device rate (background)
+    void loadTakeAudio (int index, bool makeYourVocal);
+    void stopRecordingAndKeepTake();
+    juce::File nextTakeFile();
+    void saveStudioState (juce::ValueTree& session) const;
+    void loadStudioState (const juce::ValueTree& session);
 
     // learn from playback (audio thread -> FIFO -> message thread)
     std::atomic<bool> learning { false };

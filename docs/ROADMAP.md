@@ -20,8 +20,8 @@ This file is the running status of the project. It is updated at the end of ever
 | Requested | Today |
 |---|---|
 | AUTO MIX (vocal alone, no reference) | Done (Phase 3), see section 5 |
-| Vocal-to-beat matching | Done (Phase 4), see section 6. Beat playback and mixing are Phase 5. |
-| Live recording studio, takes, WAV export, built-in mixer, instrumental playback | Missing. Standalone uses JUCE's stock wrapper (device settings and mic only). |
+| Vocal-to-beat matching | Done (Phase 4), see section 6. Beat playback and mixing: Phase 5, section 7. |
+| Live recording studio, takes, WAV export, built-in mixer, instrumental playback | Done (Phase 5, standalone app only), see section 7. No low-latency monitoring mode, no punch-in / comping. |
 | Noise gate / expander | Done (Phase 2): side-chain high-passed, hysteresis, hold, range 0-40 dB, tested for clicks |
 | Detailed EQ for automatic mud / harshness cuts | Done (Phase 2): Low-Mid and Harsh bells added (5 bands + 2 filters) |
 | Saturator quality | Done (Phase 2): 4x oversampled. Measured aliasing on a 7 kHz sine at full drive: tape -13 -> -82 dB, hard clip -10 -> -42 dB. Bitcrusher aliasing stays (intentional) |
@@ -61,8 +61,8 @@ This file is the running status of the project. It is updated at the end of ever
 | 1 Foundation | Audit, prototype-compatible test mode, parameter additions, preset search / recent | done except preset search / recently used |
 | 2 Processing | Oversampled saturator, two extra EQ bells (low-mid, harsh), noise gate / expander | done (tests: `VocalMatcherTests --modules`) |
 | 3 Auto Mix | Measured analysis -> full editable chain, style / character / effects controls, explanations, intensity, closed-loop gain staging | done (tests: `VocalMatcherTests --automix`, app self-test) |
-| 4 Beat matching | Instrumental import, tempo / key, masking analysis, vocal-to-beat balance, recommendations | done (tests: `VocalMatcherTests --beat`, `--automix`, app self-test). Beat playback is Phase 5 |
-| 5 Recording studio | Standalone: device / input selection, monitoring (dry / processed, low latency), record / takes / WAV export, instrumental playback, mixer | planned |
+| 4 Beat matching | Instrumental import, tempo / key, masking analysis, vocal-to-beat balance, recommendations | done (tests: `VocalMatcherTests --beat`, `--automix`, app self-test) |
+| 5 Recording studio | Standalone: device / input selection, monitoring (off / dry / processed), record / takes / WAV export, instrumental playback, mixer | done (tests: `VocalMatcherTests --studio`, app self-test). Low-latency live monitoring mode not built (on hold by request) |
 | 6 AI production | Prompt -> chain, cleanup (gate / de-noise / plosive / breath), doubles / octave / harmony layers, suggestions | planned |
 | 7 Finishing | Mix report (true peak, correlation), automation review, performance, full QA, docs | planned |
 
@@ -98,8 +98,8 @@ This file is the running status of the project. It is updated at the end of ever
 ## 6. Beat matching (Phase 4) — what it does and how it is checked
 
 Load the instrumental in the Auto Mix panel (Load Beat or drop the file on the panel). The beat is
-analysed once; only the measurements are kept (not the audio). The beat is never processed or played
-by Vocal Matcher yet (playback and the mixer are Phase 5).
+analysed once. In a DAW only the measurements are kept (not the audio); in the standalone app the audio
+is also kept for playback in the studio (section 7). The beat is never processed.
 
 **Beat analysis** (`analyzeBeat`, `Source/core/Beat.cpp`, first 3 minutes):
 - Tempo: onset strength = positive change of level in about 40 log-spaced bands (30 Hz – 8 kHz, 5.8 ms hop), slow trend removed; its autocorrelation is scored at 4 (coarse) and 8 (fine) multiples of each candidate period, 60–200 BPM, with a mild preference around 120 BPM; folded into 70–180 BPM. The half / double tempo is reported as the alternative and can be chosen with the x2 / 1/2 button. Confidence = how far that periodicity stands above the rest of the autocorrelation (z-score, mapped 0–1).
@@ -128,14 +128,44 @@ by Vocal Matcher yet (playback and the mixer are Phase 5).
 - One tempo and one key for the whole file; tempo changes and modulations are not followed.
 - Masking uses long-term averages over the whole beat and the whole vocal, not section by section, and only the 1.6–5 kHz presence region.
 - "Equal integrated loudness" is a starting point, not a rule; set Vocal vs Beat by ear.
-- The beat is not played back; to hear the result, play the beat in your DAW (or wait for the Phase 5 standalone studio).
+- In a DAW the beat is not played back by the plug-in; play it on a track. The standalone app plays it in the studio (section 7).
 
-## 7. Status for a commercial release
+## 7. Recording studio (Phase 5) — what it does and how it is checked
 
-**Real and tested:** everything in the chain, Match, Auto Mix, beat analysis and beat-aware Auto Mix, presets, session tools, state, CI builds for macOS / Windows / Linux with pluginval (strictness 10) and auval.
+Standalone app only (STUDIO tab, next to VOICE / SPACE). In a DAW the tab is hidden and the plug-in only
+processes the audio the host gives it; it never opens audio devices.
+
+**What it does:**
+- Devices: Audio Settings opens the app's device dialog (input / output device, channels, sample rate, buffer size). The panel shows the devices, rate, buffer and the latency the driver reports.
+- Monitoring (what you hear from the microphone): Off (default; for speakers or interfaces with direct monitoring), Dry (unprocessed, only the device buffer latency), Processed (through the whole chain; adds the chain's 30.7 ms). Takes are always recorded dry.
+- Record: records the input (channels averaged to mono) from the playhead while the beat plays, as a 24-bit mono WAV `Take N.wav` in a session folder (`Music/Vocal Matcher/Sessions/Session <date time>/`). Writing happens on a background thread with an 8 s buffer; if the disk cannot keep up, the lost sample count is reported. Files are never modified or deleted by the app; removing a take only removes it from the list.
+- Latency compensation: a take is placed earlier by the round trip the driver reports (input + output latency) plus a manual Rec offset (-50…+50 ms), so it lines up with the beat it was sung to.
+- Takes: list of the session's takes; clicking one makes it the active take and YOUR VOCAL (so Match / Auto Mix work on it).
+- Playback: beat + active take, the take through the current Vocal Matcher settings, latency-compensated (the chain is pre-run so playback starts with no gap). Click the timeline to move the playhead; Space plays / stops; Stop returns to where playback started.
+- Mixer: Beat / Vocal / Master faders (-60…+12 dB), mute and solo, peak meters, master clip mark.
+- Export: renders the active take through the current settings (offline, same engine) and writes `<take> - Mix.wav` (beat + vocal with the mixer levels) and `<take> - Vocal.wav` (processed vocal alone), 24-bit stereo, to the session's `Exports` folder, from 0:00 to the end + 2 s. A warning is shown when the mix peaks above -0.1 dBFS (the export is not limited).
+- The beat (up to 10 minutes) and the active take are resampled to the device rate (windowed sinc) when the rate differs; the session (folder, takes, positions, active take, mixer, monitor, offset) is saved with the app state.
+
+**Tests with a known answer** (`VocalMatcherTests --studio`, app self-test):
+- Monitor Off = beat only; Dry = mic + beat exactly; Processed = the same output as a separate engine fed the mic.
+- Recording is sample-exact and starts at the playhead; the WAV read back equals the input to 24-bit precision.
+- With a simulated 513-sample round trip, clicks in the take line up with the beat's clicks exactly, in playback and in the export.
+- Playback equals the export render (difference below -200 dB); identical output for blocks of 64, 256 and 1000 samples; seek then play is primed.
+- Transport stops at the end and returns to the start; solo, mute and gains measured; no memory allocation on the audio thread in any mode; content swapped while playing does not crash.
+- App level: take files, 2 takes and selection, YOUR VOCAL, export files and lengths, silence before the take in the vocal stem, session save / reload, remove keeps the file, new session.
+
+**Limits (honest):**
+- Not tested with real audio interfaces yet (CI has no audio device). The latency compensation trusts what the driver reports; some drivers report it wrongly, which is what Rec offset is for. A loopback test (output into input) is the way to calibrate it.
+- No low-latency "live" monitoring mode: Processed monitoring has the full 30.7 ms chain latency plus the device buffers.
+- One active take plays at a time; no punch-in, loop recording, comping, take editing or fades. Mono recording only.
+- The export is not loudness-normalised or limited; set the mixer by ear and watch the clip mark.
+
+## 8. Status for a commercial release
+
+**Real and tested:** everything in the chain, Match, Auto Mix, beat analysis and beat-aware Auto Mix, the standalone studio (with synthetic signals), presets, session tools, state, CI builds for macOS / Windows / Linux with pluginval (strictness 10) and auval.
 
 **Simulated / approximate (stated in the UI and docs):** artist presets describe traits, not the artists' chains; the key estimates (vocal and beat); the beat tempo estimate; style targets in Auto Mix are conventions; true peak is a 4x interpolation estimate.
 
-**Not built yet:** standalone recording studio, beat playback and mixer (5), AI production tools — prompt generator, cleanup, harmony / layers, suggestions (6), mix report and finishing work (7), preset search / recently used, graphical pitch editing, low-latency live monitoring mode.
+**Not built yet:** AI production tools — prompt generator, cleanup, harmony / layers, suggestions (6), mix report and finishing work (7), preset search / recently used, graphical pitch editing, low-latency live monitoring mode, punch-in / comping.
 
-**Before a commercial release:** listening tests and measurements on real vocals (several singers, mics, rooms), code signing and notarisation (macOS) and signing (Windows), installer, host compatibility pass (Logic, Ableton, FL Studio, Pro Tools needs AAX + PACE signing, Reaper, Studio One, Cubase), a user manual, and a crash-reporting / support plan.
+**Before a commercial release:** listening tests and measurements on real vocals (several singers, mics, rooms), studio tests on real audio interfaces (Core Audio, ASIO / WASAPI) with a loopback latency check, code signing and notarisation (macOS) and signing (Windows), installer, host compatibility pass (Logic, Ableton, FL Studio, Pro Tools needs AAX + PACE signing, Reaper, Studio One, Cubase), a user manual, and a crash-reporting / support plan.

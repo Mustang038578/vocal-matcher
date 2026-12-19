@@ -21,6 +21,9 @@ public:
     virtual void closeAutoMixPanel() = 0;
     virtual bool isAutoMixPanelOpen() const = 0;
     virtual void chooseBeatFile() = 0;
+    virtual void openStudio() = 0;
+    virtual void closeStudio() = 0;
+    virtual bool isStudioOpen() const = 0;
 };
 
 //==============================================================================
@@ -271,7 +274,7 @@ public:
 private:
     VocalMatcherProcessor& proc;
     EditorHost& host;
-    PillButton voice { "VOICE", PillButton::Kind::segment }, space { "SPACE", PillButton::Kind::segment };
+    PillButton voice { "VOICE", PillButton::Kind::segment }, space { "SPACE", PillButton::Kind::segment }, studio { "STUDIO", PillButton::Kind::segment };
 };
 
 class Footer : public juce::Component, public Refreshable

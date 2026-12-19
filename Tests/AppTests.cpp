@@ -91,6 +91,7 @@ public:
         editor.reset();
         proc.reset();
         proc2.reset();
+        studioProc.reset();
     }
 
 private:
@@ -606,6 +607,205 @@ private:
             beatFile.deleteFile();
             return true;
         });
+        buildStudioSteps (add);
+    }
+
+    //==========================================================================
+    // Standalone studio (forced on: the test app is not the standalone wrapper). No audio device here:
+    // processBlock is called directly with a synthetic "microphone" signal.
+    static float micSignal (int64_t i)
+    {
+        const double t = (double) i / 48000.0;
+        return (float) (0.4 * std::sin (2 * juce::MathConstants<double>::pi * 220.0 * t) * (0.6 + 0.4 * std::sin (2 * juce::MathConstants<double>::pi * 3.0 * t))
+                        + ((i % 12000) == 0 ? 0.5 : 0.0));
+    }
+
+    /** Run n blocks of 512 through processBlock with the mic signal (or silence) on every input. Returns the output peak. */
+    float runBlocks (VocalMatcherProcessor& p, int blocks, bool withMic, int64_t& pos)
+    {
+        juce::AudioBuffer<float> buf (juce::jmax (p.getTotalNumInputChannels(), p.getTotalNumOutputChannels()), 512);
+        juce::MidiBuffer midi;
+        float peak = 0;
+        for (int b = 0; b < blocks; ++b)
+        {
+            buf.clear();
+            for (int c = 0; c < p.getTotalNumInputChannels(); ++c)
+                for (int i = 0; i < 512; ++i) buf.setSample (c, i, withMic ? micSignal (pos + i) : 0.0f);
+            pos += 512;
+            p.processBlock (buf, midi);
+            for (int c = 0; c < p.getTotalNumOutputChannels(); ++c) peak = juce::jmax (peak, buf.getMagnitude (c, 0, 512));
+        }
+        return peak;
+    }
+
+    static bool readWav (const juce::File& f, juce::AudioBuffer<float>& out, double& rate, int& bits)
+    {
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::AudioFormatReader> r (wav.createReaderFor (f.createInputStream().release(), true));
+        if (r == nullptr) return false;
+        out.setSize ((int) r->numChannels, (int) r->lengthInSamples);
+        r->read (&out, 0, (int) r->lengthInSamples, 0, true, true);
+        rate = r->sampleRate;
+        bits = (int) r->bitsPerSample;
+        return true;
+    }
+
+    template <typename Add>
+    void buildStudioSteps (Add& add)
+    {
+        add ("studio setup", [this]
+        {
+            sessionsRoot = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("vm-test-sessions");
+            sessionsRoot.deleteRecursively();
+            {
+                VocalMatcherProcessor plain;
+                juce::String why;
+                const bool refused = ! plain.canRecord (&why);
+                check (! plain.isStudioAvailable() && refused && why.contains ("standalone"),
+                       "outside the standalone app the studio is off and recording is refused (" + why + ")");
+            }
+            studioProc = std::make_unique<VocalMatcherProcessor>();
+            auto& p = *studioProc;
+            p.forceStudioForTests (true);
+            p.setSessionsRootForTests (sessionsRoot);
+            p.prepareToPlay (48000.0, 512);
+            juce::String why;
+            const bool can = p.canRecord (&why);
+            check (p.isStudioAvailable() && can, "studio available, recording possible " + why);
+            beatFile = writeTestBeat();
+            p.loadBeatFile (beatFile);
+            return true;
+        });
+        add ("studio wait beat", [this] { return ! studioProc->getBeat().analysing && studioProc->getStudio().contentLength() > 0 && ! studioProc->getBeatOverview().empty(); });
+        add ("studio record", [this]
+        {
+            auto& p = *studioProc;
+            check (std::abs (p.studioLengthSec() - 16.0) < 0.01, "beat ready for playback (" + juce::String (p.studioLengthSec(), 3) + " s, overview "
+                   + juce::String ((int) p.getBeatOverview().size()) + " points)");
+            p.setMonitor (vm::Monitor::off);
+            p.studioSeekSeconds (1.0);
+            p.studioRecord();
+            check (p.getStudio().isRecording() && p.getSessionFolder().isDirectory(), "recording into " + p.getSessionFolder().getFullPathName());
+            micPos = 0;
+            const float pk = runBlocks (p, recBlocks, true, micPos);
+            check (pk > 0.05f, "the beat plays while recording (output peak " + juce::String (pk, 3) + ", monitor off)");
+            p.studioRecord();   // stop
+            check (! p.getStudio().isRecording() && p.getTakes().size() == 1, "stop keeps the take");
+            return true;
+        });
+        add ("studio wait take", [this] { return studioProc->getActiveTake() == 0 && ! studioProc->getTakeOverview().empty() && studioProc->getSource (Src::target).loaded; });
+        add ("studio check take", [this]
+        {
+            auto& p = *studioProc;
+            const auto t = p.getTakes()[0];
+            juce::AudioBuffer<float> b;
+            double rate = 0;
+            int bits = 0;
+            const bool ok = readWav (t.file, b, rate, bits);
+            check (ok && t.name == "Take 1" && t.file.getFileName() == "Take 1.wav", "take file " + t.file.getFullPathName());
+            check (ok && b.getNumChannels() == 1 && bits == 24 && std::abs (rate - 48000.0) < 1e-6 && b.getNumSamples() == recBlocks * 512,
+                   "24-bit mono WAV at 48 kHz with every recorded sample (" + juce::String (b.getNumSamples()) + " of " + juce::String (recBlocks * 512) + ")");
+            float maxErr = 0;
+            for (int i = 0; ok && i < b.getNumSamples(); ++i) maxErr = juce::jmax (maxErr, std::abs (b.getSample (0, i) - micSignal (i)));
+            check (ok && maxErr < 1e-6f, "the file is the dry input, sample for sample (max error " + juce::String (maxErr, 9) + ")");
+            check (std::abs (t.startSec - 1.0) < 1e-9 && std::abs (p.getTakeStartSec() - 1.0) < 1e-9, "take placed at the record position (1.000 s; no device latency here)");
+            check (p.getSource (Src::target).loaded && p.getSource (Src::target).name == "Take 1", "the take is YOUR VOCAL (" + p.getSource (Src::target).name + ")");
+            // playback: beat + take through the chain
+            p.studioSeekSeconds (0.0);
+            p.studioPlay();
+            check (p.getStudio().isPlaying(), "play");
+            int64_t mp = 0;
+            const float pk = runBlocks (p, 200, false, mp);
+            check (pk > 0.05f && p.studioPositionSec() > 2.0, "playback runs (" + juce::String (p.studioPositionSec(), 2) + " s, peak " + juce::String (pk, 3) + ")");
+            p.studioStop();
+            runBlocks (p, 1, false, mp);   // the audio thread applies the stop on its next block
+            check (! p.getStudio().isPlaying() && p.studioPositionSec() < 0.001, "stop returns to where playback started");
+            // a second, shorter take at 5 s
+            p.studioSeekSeconds (5.0);
+            p.studioRecord();
+            micPos = 0;
+            runBlocks (p, 94, true, micPos);
+            p.studioStop();
+            check (p.getTakes().size() == 2 && p.getTakes()[1].name == "Take 2", "second take");
+            return true;
+        });
+        add ("studio wait take 2", [this] { return studioProc->getActiveTake() == 1 && ! studioProc->getSource (Src::target).analysing && studioProc->getSource (Src::target).name == "Take 2"; });
+        add ("studio select", [this]
+        {
+            auto& p = *studioProc;
+            check (std::abs (p.getTakeStartSec() - 5.0) < 1e-9, "take 2 at 5.000 s");
+            p.selectTake (0);
+            return true;
+        });
+        add ("studio wait select", [this] { return studioProc->getActiveTake() == 0 && ! studioProc->getSource (Src::target).analysing && studioProc->getSource (Src::target).name == "Take 1"; });
+        add ("studio export", [this]
+        {
+            auto& p = *studioProc;
+            check (std::abs (p.getTakeStartSec() - 1.0) < 1e-9, "selecting take 1 makes it active and YOUR VOCAL again");
+            vm::StudioMix m = p.getStudioMix();
+            m.beat.gainDb = -3.0f;
+            m.masterDb = -1.0f;
+            p.setStudioMix (m);
+            p.exportStudio();
+            check (p.isExporting(), "export started in the background");
+            return true;
+        });
+        add ("studio wait export", [this] { return ! studioProc->isExporting(); });
+        add ("studio check export", [this]
+        {
+            auto& p = *studioProc;
+            juce::AudioBuffer<float> mix, voc;
+            double r1 = 0, r2 = 0;
+            int b1 = 0, b2 = 0;
+            const bool ok = readWav (p.lastExportMix, mix, r1, b1) && readWav (p.lastExportVocal, voc, r2, b2);
+            check (ok && p.lastExportMix.getFileName() == "Take 1 - Mix.wav" && p.lastExportMix.getParentDirectory().getFileName() == "Exports",
+                   "export files " + p.lastExportMix.getFullPathName() + " / " + p.lastExportVocal.getFileName());
+            const double len = ok ? mix.getNumSamples() / r1 : 0;
+            check (ok && b1 == 24 && mix.getNumChannels() == 2 && voc.getNumChannels() == 2 && voc.getNumSamples() == mix.getNumSamples() && std::abs (len - 18.0) < 0.01,
+                   "24-bit stereo, beat length + 2 s tail (" + juce::String (len, 3) + " s)");
+            float pre = 0, during = 0;
+            for (int c = 0; ok && c < 2; ++c)
+            {
+                pre = juce::jmax (pre, voc.getMagnitude (c, 0, (int) (0.9 * 48000)));
+                during = juce::jmax (during, voc.getMagnitude (c, (int) (1.1 * 48000), (int) (2.0 * 48000)));
+            }
+            check (ok && pre < 1e-4f && during > 0.01f, "vocal stem is silent before the take and has the take at 1 s (peak before "
+                   + juce::String (juce::Decibels::gainToDecibels (pre, -200.0f), 1) + " dB, during " + juce::String (juce::Decibels::gainToDecibels (during), 1) + " dB)");
+            // state round trip
+            p.latencyOffsetMs = 7.0f;
+            p.setMonitor (vm::Monitor::dry);
+            juce::MemoryBlock mb;
+            p.getStateInformation (mb);
+            proc2 = std::make_unique<VocalMatcherProcessor>();
+            proc2->forceStudioForTests (true);
+            proc2->prepareToPlay (48000.0, 512);
+            proc2->setStateInformation (mb.getData(), (int) mb.getSize());
+            const auto& t2 = proc2->getTakes();
+            const auto m2 = proc2->getStudioMix();
+            check (t2.size() == 2 && t2[0].file == p.getTakes()[0].file && std::abs (t2[1].startSec - 5.0) < 1e-9 && proc2->getActiveTake() == 0
+                       && proc2->getSessionFolder() == p.getSessionFolder(),
+                   "saved session restores the takes, their positions and the active take");
+            check (std::abs (m2.beat.gainDb + 3.0f) < 1e-4f && std::abs (m2.masterDb + 1.0f) < 1e-4f && proc2->getMonitor() == vm::Monitor::dry
+                       && std::abs (proc2->latencyOffsetMs - 7.0f) < 1e-4f,
+                   "saved session restores the mixer, monitor and record offset");
+            // remove keeps the file
+            const auto f0 = p.getTakes()[0].file;
+            p.removeTake (0);
+            check (p.getTakes().size() == 1 && f0.existsAsFile(), "removing a take keeps its WAV file");
+            p.newSession();
+            check (p.getTakes().empty() && p.getSessionFolder() == juce::File(), "new session starts empty");
+            return true;
+        });
+        add ("studio wait reload", [this] { return proc2->getActiveTake() == 0 && ! proc2->getTakeOverview().empty(); });
+        add ("studio cleanup", [this]
+        {
+            check (std::abs (proc2->getTakeStartSec() - 1.0) < 1e-9, "reloaded session plays the active take from its file");
+            proc2.reset();
+            studioProc.reset();
+            sessionsRoot.deleteRecursively();
+            beatFile.deleteFile();
+            return true;
+        });
     }
 
     //==========================================================================
@@ -662,10 +862,54 @@ private:
         add ("beat", [this] { proc->startAutoMix(); editor->openAutoMixPanel(); return true; });
         add ("wait", [this] { return ! proc->isMatching(); });
         add ("w", wait (3));
-        add ("automix", [this] { shot ("12-automix"); std::printf ("status: %s\n", proc->getStatus().toRawUTF8()); return true; });
+        add ("automix", [this]
+        {
+            shot ("12-automix");
+            std::printf ("status: %s\n", proc->getStatus().toRawUTF8());
+            // studio (forced on; the snapshot app is not the standalone wrapper)
+            sessionsRoot = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("vm-snapshot-sessions");
+            sessionsRoot.deleteRecursively();
+            proc->forceStudioForTests (true);
+            proc->setSessionsRootForTests (sessionsRoot);
+            proc->loadBeatFile (beatFile);
+            return true;
+        });
+        add ("wait", [this] { return ! proc->getBeat().analysing && ! proc->getBeatOverview().empty(); });
+        add ("record", [this]
+        {
+            proc->studioSeekSeconds (2.0);
+            proc->studioRecord();
+            micPos = 0;
+            runBlocks (*proc, 470, true, micPos);   // ~5 s
+            proc->studioRecord();
+            return true;
+        });
+        add ("wait", [this] { return proc->getActiveTake() == 0 && ! proc->getTakeOverview().empty() && ! proc->getSource (Src::target).analysing; });
+        add ("studio", [this]
+        {
+            proc->setMonitor (vm::Monitor::dry);
+            proc->studioSeekSeconds (3.0);
+            proc->studioPlay();
+            int64_t mp = 0;
+            runBlocks (*proc, 60, true, mp);
+            editor->openStudio();
+            return true;
+        });
+        add ("w", wait (2));
+        add ("studio shot", [this]
+        {
+            shot ("13-studio");
+            proc->studioStop();
+            editor->closeStudio();
+            sessionsRoot.deleteRecursively();
+            return true;
+        });
     }
 
-    std::unique_ptr<VocalMatcherProcessor> proc, proc2;
+    std::unique_ptr<VocalMatcherProcessor> proc, proc2, studioProc;
+    juce::File sessionsRoot;
+    int64_t micPos = 0;
+    static constexpr int recBlocks = 282;   // 3.008 s
     std::unique_ptr<VocalMatcherEditor> editor;
     juce::File outDir, ref, mine, beatFile;
     ParamSet before {};

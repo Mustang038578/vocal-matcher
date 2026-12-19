@@ -6,6 +6,8 @@ A complete vocal chain as a VST3 / AU / Standalone plug-in for macOS (Apple Sili
 
 ![Auto Mix panel with its explanation list](docs/screenshot-automix.png)
 
+![Studio panel in the standalone app](docs/screenshot-studio.png)
+
 ## Features
 
 - **Chain:** Auto-Tune and Shifter, then Noise Gate, EQ, De-ess, Comp, Sat, 8-bit, Doubler, Chorus, Delay, Reverb, Width and Output, then a safety limiter. 85 automatable parameters.
@@ -39,7 +41,16 @@ A complete vocal chain as a VST3 / AU / Standalone plug-in for macOS (Apple Sili
 - **Mix to a beat** (Auto Mix panel → Load Beat, or drop the instrumental on the panel):
   - Estimates the beat's tempo (with the half / double-time alternative, switchable), key, loudness, spectrum, sub and air.
   - Auto Mix then sets your vocal's loudness relative to the beat (**Vocal vs Beat**, -6…+6 dB), moves the presence bell to where the beat covers the vocal most, raises the low cut for heavy 808s, matches air to the beat, sets Tempo (delay sync, reverb pre-delay) and Key / Scale from it.
-  - Suggestions for the beat (EQ dip, headroom) are listed but never applied. The beat is not played back yet (standalone studio is the next phase).
+  - Suggestions for the beat (EQ dip, headroom) are listed but never applied. In a DAW the plug-in does not play the beat; the standalone app plays it in the Studio.
+- **Studio** (standalone app only; STUDIO tab):
+  - Audio Settings for input / output devices, rate and buffer; the panel shows the device and the latency it reports.
+  - Monitoring: Off, Dry, or Processed (through the chain, +30.7 ms). Takes are always recorded dry.
+  - Record over the beat from the playhead: each take is a new 24-bit mono WAV in `Music/Vocal Matcher/Sessions/Session <date time>/`. Recordings are never changed or deleted by the app.
+  - Takes are placed using the driver's reported round-trip latency plus a Rec offset (-50…+50 ms) you can adjust.
+  - Takes list (the selected take becomes YOUR VOCAL for Match / Auto Mix), timeline with the beat and the take, click to move the playhead, Space to play / stop.
+  - Mixer: Beat / Vocal / Master faders, mute, solo, meters.
+  - Export Mix + Vocal: two 24-bit WAV files (beat + processed vocal, and the processed vocal alone) in the session's `Exports` folder.
+  - Not built: low-latency live monitoring, punch-in, comping, take editing. Tested with synthetic signals, not yet with real audio interfaces (see `docs/ROADMAP.md`, section 7).
 - **Your vocal** can come from a file, by drag-and-drop, or from **Learn**, which records it from playback through the plug-in.
 - **Presets:**
   - 26 factory presets in three variants each (Natural / Medium / Aggressive): Factory, Underground and Westwood.
@@ -188,10 +199,11 @@ Notes:
 | `prototype/js/params.js`, `presets.js` | Single source of truth for the 85 parameters and 26 presets (gate, extra EQ bells and saturator oversampling exist only in the C++ engine) |
 | `tools/gen-cpp-tables.js` | Generates `Source/generated/*.h` from them (`--check` is run on CI) |
 | `Source/dsp/` | Real-time engine (`Engine`) and pitch engine (YIN detection + TD-PSOLA). Plain C++17, no JUCE |
-| `Source/core/` | Parameters, analysis and Match (ports of the prototype's `analysis.js` and `match.js`), Auto Mix (`AutoMix.*`) and beat analysis (`Beat.*`) |
+| `Source/core/` | Parameters, analysis and Match (ports of the prototype's `analysis.js` and `match.js`), Auto Mix (`AutoMix.*`), beat analysis (`Beat.*`) and the studio's real-time transport / mixer / offline render (`Studio.*`) |
 | `Source/PluginProcessor.*` | Host parameters, undo, presets, slots, locks, sources, background match, state |
-| `Source/PluginEditor.*`, `Source/ui/` | Editor: theme and fonts, knobs and controls, panels |
-| `Tests/VocalMatcherTests.cpp` | DSP, parity, pitch, real-time, robustness, preset and CPU tests; `--match` on two files; `--pitchreport [FILE]` prints detailed pitch-engine measurements; `--automix FILE [STYLE CHAR FX]` prints Auto Mix's decisions for a file; `--beat FILE` prints a beat's tempo / key / loudness |
+| `Source/PluginStudio.cpp` | Standalone studio: recording to WAV, takes, session folder, resampling, export |
+| `Source/PluginEditor.*`, `Source/ui/` | Editor: theme and fonts, knobs and controls, panels, Studio panel; standalone device bridge |
+| `Tests/VocalMatcherTests.cpp` | DSP, parity, pitch, real-time, robustness, preset and CPU tests; `--match` on two files; `--pitchreport [FILE]` prints detailed pitch-engine measurements; `--automix FILE [STYLE CHAR FX]` prints Auto Mix's decisions for a file; `--beat FILE` prints a beat's tempo / key / loudness; `--studio` runs the studio engine tests |
 | `Tests/AppTests.cpp` | Plug-in self-test and editor snapshots |
 | `Resources/fonts/` | Inter and JetBrains Mono (SIL Open Font License, see `OFL-*.txt`) |
 | `test-audio/` | Synthetic test vocals |

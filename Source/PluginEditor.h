@@ -3,6 +3,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "PluginProcessor.h"
 #include "ui/Panels.h"
+#include "ui/StudioPanel.h"
 
 /** Fixed-layout UI (1040 x 712 design size) scaled to the window; aspect ratio is locked. */
 class VocalMatcherEditor : public juce::AudioProcessorEditor,
@@ -33,6 +34,9 @@ public:
     void openAutoMixPanel() override;
     void closeAutoMixPanel() override;
     bool isAutoMixPanelOpen() const override { return autoPanel != nullptr; }
+    void openStudio() override;
+    void closeStudio() override;
+    bool isStudioOpen() const override { return studioPanel != nullptr; }
 
 private:
     class Content : public juce::Component
@@ -70,6 +74,7 @@ private:
     vmui::Footer footer;
     std::unique_ptr<vmui::Drawer> drawer;
     std::unique_ptr<vmui::AutoMixPanel> autoPanel;
+    std::unique_ptr<vmui::StudioPanel> studioPanel;
     vmui::InfoOverlay overlay;
     std::unique_ptr<juce::FileChooser> chooser;
     std::vector<vmui::Refreshable*> refreshables;

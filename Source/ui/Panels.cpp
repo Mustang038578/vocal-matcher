@@ -1419,8 +1419,12 @@ PageTabs::PageTabs (VocalMatcherProcessor& p, EditorHost& h) : proc (p), host (h
     space.setTooltip ("Doubler, Chorus, Delay, Reverb, Width, Output");
     voice.onClick = [this] { host.setPage (0); };
     space.onClick = [this] { host.setPage (1); };
+    studio.setTooltip ("Recording studio: record takes over a beat, monitor, mix and export (standalone app)");
+    studio.setAccent (col::danger);
+    studio.onClick = [this] { if (host.isStudioOpen()) host.closeStudio(); else host.openStudio(); };
     addAndMakeVisible (voice);
     addAndMakeVisible (space);
+    addChildComponent (studio);
     refresh();
 }
 
@@ -1428,6 +1432,11 @@ void PageTabs::refresh()
 {
     voice.setToggleState (proc.uiPage == 0, juce::dontSendNotification);
     space.setToggleState (proc.uiPage == 1, juce::dontSendNotification);
+    studio.setVisible (proc.isStudioAvailable());
+    studio.setToggleState (host.isStudioOpen(), juce::dontSendNotification);
+    const auto& st = proc.getStudio();
+    const juce::String text = st.isRecording() ? "STUDIO  REC" : "STUDIO";
+    if (studio.getButtonText() != text) studio.setButtonText (text);
 }
 
 void PageTabs::resized()
@@ -1435,6 +1444,7 @@ void PageTabs::resized()
     auto b = getLocalBounds().removeFromLeft (180).reduced (3);
     voice.setBounds (b.removeFromLeft (b.getWidth() / 2));
     space.setBounds (b);
+    studio.setBounds (getLocalBounds().removeFromRight (120).reduced (3));
 }
 
 void PageTabs::paint (juce::Graphics& g)
@@ -1445,7 +1455,15 @@ void PageTabs::paint (juce::Graphics& g)
     g.setColour (col::borderSubtle);
     g.drawRoundedRectangle (seg.reduced (0.5f), 9.0f, 1.0f);
     // module status dots for the hidden page
-    auto r = getLocalBounds().toFloat().withTrimmedLeft (196.0f);
+    if (proc.isStudioAvailable())
+    {
+        auto st = getLocalBounds().removeFromRight (120).toFloat();
+        g.setColour (col::inset);
+        g.fillRoundedRectangle (st, 9.0f);
+        g.setColour (col::borderSubtle);
+        g.drawRoundedRectangle (st.reduced (0.5f), 9.0f, 1.0f);
+    }
+    auto r = getLocalBounds().toFloat().withTrimmedLeft (196.0f).withTrimmedRight (proc.isStudioAvailable() ? 132.0f : 0.0f);
     g.setFont (Fonts::ui (11.0f));
     juce::String onList;
     for (auto& s : moduleSpecs())
