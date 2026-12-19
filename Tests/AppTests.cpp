@@ -14,6 +14,35 @@ namespace
 using namespace vm;
 using Src = VocalMatcherProcessor::Source;
 
+// A 16 s synthetic beat (120 BPM: kick on every beat, A minor chords Am-Dm-E-Am), written as a WAV.
+juce::File writeTestBeat()
+{
+    auto f = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("vm-test-beat-120.wav");
+    const double fs = 48000, beat = 0.5;
+    const int n = (int) (16 * fs);
+    juce::AudioBuffer<float> b (2, n);
+    b.clear();
+    const int bars[4][3] = { { 57, 60, 64 }, { 62, 65, 69 }, { 64, 68, 71 }, { 57, 60, 64 } };
+    for (int i = 0; i < n; ++i)
+    {
+        const double t = i / fs, tb = std::fmod (t, beat);
+        const double kick = 0.6 * std::sin (2 * juce::MathConstants<double>::pi * (45 * tb + 75 * 0.04 * (1 - std::exp (-tb / 0.04)))) * std::exp (-tb / 0.12);
+        const int bar = (int) (t / (4 * beat)) % 4;
+        double v = kick;
+        for (int m : bars[bar])
+            for (int h = 1; h <= 3; ++h) v += 0.05 / h * std::sin (2 * juce::MathConstants<double>::pi * 440.0 * std::pow (2.0, (m - 69) / 12.0) * h * t);
+        v += 0.15 * std::sin (2 * juce::MathConstants<double>::pi * 440.0 * std::pow (2.0, (bars[bar][0] - 24 - 69) / 12.0) * t);
+        b.setSample (0, i, (float) v);
+        b.setSample (1, i, (float) v);
+    }
+    f.deleteFile();
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::OutputStream> os (f.createOutputStream().release());
+    std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (os.get(), fs, 2, 24, {}, 0));
+    if (w) { os.release(); w->writeFromAudioSampleBuffer (b, 0, n); }
+    return f;
+}
+
 bool near (int i, float a, float b)
 {
     const float tol = kParams[i].type == PType::Float ? (kParams[i].max - kParams[i].min) * 2e-4f : 0.01f;
@@ -522,6 +551,61 @@ private:
             check (redone, "undoing the revert brings the Auto Mix settings back");
             return true;
         });
+        add ("load beat", [this]
+        {
+            beatFile = writeTestBeat();
+            check (beatFile.existsAsFile(), "wrote a synthetic test beat");
+            proc->loadBeatFile (beatFile);
+            check (proc->getBeat().analysing, "beat analysis started in the background");
+            return true;
+        });
+        add ("wait beat", [this] { return ! proc->getBeat().analysing; });
+        add ("check beat", [this]
+        {
+            auto& p = *proc;
+            const auto& bt = p.getBeat();
+            check (bt.loaded && (std::abs (bt.bpm - 120) < 1 || std::abs (bt.bpmAlternative - 120) < 1),
+                   "beat analysed: " + juce::String (bt.bpm, 2) + " BPM (alt " + juce::String (bt.bpmAlternative, 2) + "), " + bt.keyText + ", " + juce::String (bt.lufs, 1) + " LUFS");
+            check (bt.keyText.startsWith ("A minor"), "beat key A minor (" + bt.keyText + ")");
+            const float b0 = bt.bpm, alt = bt.bpmAlternative;
+            p.swapBeatTempo();
+            check (std::abs (p.getBeat().bpm - alt) < 1e-3f && std::abs (p.getBeat().bpmAlternative - b0) < 1e-3f, "x2 / 1/2 tempo swaps the estimate and its alternative");
+            p.swapBeatTempo();
+            // a saved session reloads the beat (and the tempo choice) from its file
+            juce::MemoryBlock mb;
+            p.getStateInformation (mb);
+            proc2 = std::make_unique<VocalMatcherProcessor>();
+            proc2->setStateInformation (mb.getData(), (int) mb.getSize());
+            check (proc2->getBeat().analysing && proc2->getBeat().path == beatFile.getFullPathName(), "saved session reloads the beat file");
+            edit (p, global_intensity, 100.0f);
+            p.autoMixPrefs.style = vm::kStyleHipHop;
+            p.autoMixPrefs.balanceDb = -2.0f;
+            before = p.getParams();
+            p.startAutoMix();
+            return true;
+        });
+        add ("wait beat 2", [this] { return ! proc->isMatching() && ! proc2->getBeat().analysing; });
+        add ("check auto mix beat", [this]
+        {
+            auto& p = *proc;
+            const auto& m = p.getLastMatch();
+            const auto& bt = p.getBeat();
+            check (proc2->getBeat().loaded && std::abs (proc2->getBeat().bpm - bt.bpm) < 0.01f, "reloaded beat has the same tempo");
+            check (m.valid && m.autoMix && m.beatName == bt.name, "Auto Mix used the beat (" + m.beatName + ")");
+            check (std::abs (m.lufsTarget - (bt.lufs - 2.0f)) < 0.05f && std::abs (m.lufsAfter - m.lufsTarget) < 1.0f,
+                   "vocal " + juce::String (m.lufsAfter, 1) + " LUFS for target " + juce::String (m.lufsTarget, 1) + " (beat " + juce::String (bt.lufs, 1) + " LUFS - 2 dB)");
+            juce::String tempoNote;
+            for (auto& n : m.notes) if (n.startsWith ("Tempo")) tempoNote = n;
+            check (std::abs (p.get (global_tempo) - bt.bpm) < 0.05f, "tempo parameter set from the beat (" + juce::String (p.get (global_tempo), 2) + " BPM): " + tempoNote);
+            p.revertLastMatch();
+            check (near (global_tempo, p.get (global_tempo), before[(size_t) global_tempo]) && near (autotune_key, p.get (autotune_key), before[(size_t) autotune_key]),
+                   "Undo Auto Mix restores tempo and key too");
+            p.clearBeat();
+            check (! p.getBeat().loaded, "beat removed");
+            proc2.reset();
+            beatFile.deleteFile();
+            return true;
+        });
     }
 
     //==========================================================================
@@ -573,7 +657,9 @@ private:
         add ("mid", [this] { if (proc->matchProgress() > 0.3f || ! proc->isMatching()) { shot ("10-matching"); return true; } return false; });
         add ("wait", [this] { return ! proc->isMatching(); });
         add ("w", wait (3));
-        add ("matched", [this] { shot ("11-matched"); std::printf ("status: %s\n", proc->getStatus().toRawUTF8()); proc->startAutoMix(); editor->openAutoMixPanel(); return true; });
+        add ("matched", [this] { shot ("11-matched"); std::printf ("status: %s\n", proc->getStatus().toRawUTF8()); beatFile = writeTestBeat(); proc->loadBeatFile (beatFile); return true; });
+        add ("wait", [this] { return ! proc->getBeat().analysing; });
+        add ("beat", [this] { proc->startAutoMix(); editor->openAutoMixPanel(); return true; });
         add ("wait", [this] { return ! proc->isMatching(); });
         add ("w", wait (3));
         add ("automix", [this] { shot ("12-automix"); std::printf ("status: %s\n", proc->getStatus().toRawUTF8()); return true; });
@@ -581,7 +667,7 @@ private:
 
     std::unique_ptr<VocalMatcherProcessor> proc, proc2;
     std::unique_ptr<VocalMatcherEditor> editor;
-    juce::File outDir, ref, mine;
+    juce::File outDir, ref, mine, beatFile;
     ParamSet before {};
     int passes = 0, failures = 0;
 };

@@ -25,6 +25,7 @@ public:
     void closeDrawer() override;
     int openDrawerIndex() const override { return drawer != nullptr ? drawer->getSpecIndex() : -1; }
     void chooseSourceFile (VocalMatcherProcessor::Source) override;
+    void chooseBeatFile() override;
     void showPresetMenu (juce::Component& target) override;
     void showSettingsMenu (juce::Component& target) override;
     void showInfo() override;

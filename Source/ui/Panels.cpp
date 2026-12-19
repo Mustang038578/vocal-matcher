@@ -1112,7 +1112,7 @@ void MatchBar::paint (juce::Graphics& g)
         const float bw = juce::GlyphArrangement::getStringWidth (Fonts::mono (26.0f, true), big);
         g.setColour (col::text3);
         g.setFont (Fonts::ui (11.5f));
-        g.drawText ("LUFS  " + m.styleName + (proc.isComparingBefore() ? "  (showing BEFORE)" : "  at " + juce::String (juce::roundToInt (m.intensityAtMatch)) + "%"),
+        g.drawText ("LUFS  " + m.styleName + (m.beatName.isNotEmpty() ? " + beat" : "") + (proc.isComparingBefore() ? "  (showing BEFORE)" : "  at " + juce::String (juce::roundToInt (m.intensityAtMatch)) + "%"),
                     line.withTrimmedLeft (bw + 8.0f), juce::Justification::centredLeft, false);
         g.setFont (Fonts::ui (11.0f));
         g.drawFittedText ("Comp " + juce::String (m.compGrAfter, 1) + " dB GR  ·  true peak " + juce::String (m.truePeakAfter, 1) + " dBTP  ·  "
@@ -1229,6 +1229,15 @@ AutoMixPanel::AutoMixPanel (VocalMatcherProcessor& p, EditorHost& h) : proc (p),
     close.framed = false;
     close.onClick = [this] { host.closeAutoMixPanel(); };
     for (juce::Component* c : std::initializer_list<juce::Component*> { &run, &compare, &undo, &close }) addAndMakeVisible (c);
+    loadBeat.setTooltip ("Load the instrumental (WAV, AIFF, FLAC, MP3, M4A) or drop it on this panel. Auto Mix then sets your vocal's level, "
+                         "presence, low cut and air against the beat and takes the tempo and key from it (estimates).");
+    loadBeat.onClick = [this] { host.chooseBeatFile(); };
+    tempoSwap.setTooltip ("Tempo estimates can be an octave off (half / double time). Click to use the other one.");
+    tempoSwap.onClick = [this] { proc.swapBeatTempo(); refresh(); };
+    clearBeat.onClick = [this] { proc.clearBeat(); refresh(); };
+    balance.setTooltip ("Vocal loudness relative to the beat's integrated loudness (middle = equal). Double-click: 0 dB.");
+    balance.onChange = [this] (float v) { proc.autoMixPrefs.balanceDb = juce::jlimit (-6.0f, 6.0f, (v - 0.5f) * 12.0f); repaint(); };
+    for (juce::Component* c : std::initializer_list<juce::Component*> { &loadBeat, &tempoSwap, &clearBeat, &balance }) addAndMakeVisible (c);
     notes.setMultiLine (true, true);
     notes.setReadOnly (true);
     notes.setCaretVisible (false);
@@ -1248,10 +1257,22 @@ void AutoMixPanel::refresh()
     juce::String sig;
     sig << proc.autoMixPrefs.style << (int) proc.isMatching() << (int) proc.isAutoMixRunning() << (int) m.valid << (int) m.autoMix
         << m.notes.size() << m.lufsAfter << (int) proc.isComparingBefore() << (int) proc.canAutoMix();
+    const auto& bt = proc.getBeat();
+    sig << (int) bt.loaded << (int) bt.analysing << bt.name << bt.bpm << bt.error;
     character.setValue (proc.autoMixPrefs.character);
     effects.setValue (proc.autoMixPrefs.effects);
+    balance.setValue (proc.autoMixPrefs.balanceDb / 12.0f + 0.5f);
     if (sig == lastSig) return;
     lastSig = sig;
+    loadBeat.setButtonText (bt.loaded ? "Change Beat..." : "Load Beat...");
+    loadBeat.setEnabled (! bt.analysing);
+    tempoSwap.setVisible (bt.loaded && bt.bpmAlternative > 0);
+    tempoSwap.setButtonText (bt.bpmAlternative > bt.bpm ? "x2" : "1/2");
+    tempoSwap.setTooltip ("Tempo estimates can be an octave off (half / double time). Click to use " + juce::String (bt.bpmAlternative, 1) + " BPM instead of "
+                          + juce::String (bt.bpm, 1) + " BPM. Key: " + (bt.keyText.isNotEmpty() ? bt.keyText : juce::String ("not found")) + ".");
+    clearBeat.setVisible (bt.loaded || bt.error.isNotEmpty());
+    balance.setEnabled (bt.loaded);
+    balance.setAlpha (bt.loaded ? 1.0f : 0.45f);
     for (int i = 0; i < styles.size(); ++i) styles[i]->setToggleState (proc.autoMixPrefs.style == i, juce::dontSendNotification);
     run.setButtonText (proc.isAutoMixRunning() ? "Cancel" : "Run Auto Mix");
     run.setEnabled (proc.canAutoMix() || proc.isAutoMixRunning());
@@ -1262,6 +1283,11 @@ void AutoMixPanel::refresh()
     juce::String text;
     if (proc.isAutoMixRunning()) text = "Measuring and rendering your vocal...";
     else if (m.valid && m.autoMix) text = "- " + m.notes.joinIntoString ("\n- ");
+    else if (bt.loaded && ! proc.getSource (VocalMatcherProcessor::Source::target).hasAudio)
+        text = "Beat loaded. Now load your vocal in YOUR VOCAL (or press Learn and play it), then Run Auto Mix.\n\n"
+               "With a beat, Auto Mix sets your vocal's loudness relative to the beat (Vocal vs Beat), moves the presence bell to where the beat covers the vocal most, "
+               "raises the low cut when the beat has a strong sub, matches the air to the beat, and takes the tempo (delay sync, reverb pre-delay) and key (Auto-Tune) from it. "
+               "The beat itself is never processed; suggestions for it are listed here.";
     else if (! proc.getSource (VocalMatcherProcessor::Source::target).hasAudio)
         text = "Load your vocal in YOUR VOCAL (or press Learn and play it), choose a style, then Run Auto Mix.\n\n"
                "Auto Mix measures your recording (noise floor, level, spectrum, resonances, sibilance, dynamics), sets the gate, EQ, de-esser, "
@@ -1292,6 +1318,53 @@ void AutoMixPanel::paint (juce::Graphics& g)
     g.setFont (Fonts::ui (10.5f));
     g.drawFittedText ("Intensity (match bar) blends the result with your previous settings. Style values are common mixing conventions, not any artist's chain.",
                       juce::Rectangle<int> (20, getHeight() - 40, 440, 30), juce::Justification::topLeft, 2);
+
+    // beat
+    const auto& bt = proc.getBeat();
+    drawMicroLabel (g, "Beat", beatRow.toFloat().withWidth (60.0f), col::text2);
+    juce::String l1, l2;
+    if (bt.analysing) { l1 = bt.name.isNotEmpty() ? bt.name : juce::String ("Beat"); l2 = "Analysing tempo, key and loudness..."; }
+    else if (bt.loaded)
+    {
+        l1 = bt.name;
+        const juce::String key = bt.keyText.isEmpty() ? juce::String ("key ?") : bt.keyText.upToFirstOccurrenceOf (" (", false, false) + (bt.keyReliable ? "" : "?");
+        l2 = "est. " + (bt.tempoConfidence >= 0.3f ? juce::String (bt.bpm, 1) + " BPM" : juce::String ("tempo ?")) + "  ·  " + key + "  ·  " + juce::String (bt.lufs, 1) + " LUFS";
+    }
+    else if (bt.error.isNotEmpty()) { l1 = "No beat"; l2 = bt.error; }
+    else { l1 = "No beat loaded (optional)"; l2 = "Load or drop the instrumental to mix your vocal to it."; }
+    g.setColour (bt.loaded ? col::text : col::text2);
+    g.setFont (Fonts::ui (12.0f, Fonts::semibold));
+    g.drawText (l1, beatText.withHeight (16), juce::Justification::centredLeft, true);
+    g.setColour (bt.error.isNotEmpty() && ! bt.loaded ? col::warning : col::text3);
+    g.setFont (Fonts::ui (11.0f));
+    g.drawText (l2, beatText.withTrimmedTop (17), juce::Justification::centredLeft, true);
+    drawMicroLabel (g, "Vocal vs Beat", balanceRow.toFloat().withWidth (100.0f), bt.loaded ? col::text2 : col::text3);
+    g.setColour (bt.loaded ? col::text : col::text3);
+    g.setFont (Fonts::mono (12.0f, true));
+    g.drawText ((proc.autoMixPrefs.balanceDb >= 0 ? "+" : "") + juce::String (proc.autoMixPrefs.balanceDb, 1) + " dB",
+                balanceRow.withTrimmedLeft (100).withWidth (64).toFloat(), juce::Justification::centredLeft, false);
+    if (dragOver)
+    {
+        g.setColour (col::target.withAlpha (0.12f));
+        g.fillRoundedRectangle (getLocalBounds().toFloat().reduced (4.0f), 10.0f);
+        g.setColour (col::target);
+        g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (4.0f), 10.0f, 2.0f);
+    }
+}
+
+bool AutoMixPanel::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    for (auto& f : files)
+        if (juce::File (f).hasFileExtension ("wav;aif;aiff;flac;mp3;m4a;ogg;caf")) return true;
+    return false;
+}
+
+void AutoMixPanel::filesDropped (const juce::StringArray& files, int, int)
+{
+    dragOver = false;
+    for (auto& f : files)
+        if (juce::File (f).hasFileExtension ("wav;aif;aiff;flac;mp3;m4a;ogg;caf")) { proc.loadBeatFile (juce::File (f)); break; }
+    repaint();
 }
 
 void AutoMixPanel::resized()
@@ -1319,7 +1392,24 @@ void AutoMixPanel::resized()
     compare.setBounds (btns.removeFromLeft (130));
     btns.removeFromLeft (10);
     undo.setBounds (btns.removeFromLeft (140));
-    notes.setBounds (getLocalBounds().withTrimmedLeft (490).withTrimmedRight (20).withTrimmedTop (48).withTrimmedBottom (20));
+    // right column: beat, balance, then the notes
+    auto right = getLocalBounds().withTrimmedLeft (490).withTrimmedRight (20).withTrimmedTop (48).withTrimmedBottom (20);
+    beatRow = right.removeFromTop (34);
+    {
+        auto r = beatRow.withTrimmedLeft (44);
+        clearBeat.setBounds (r.removeFromRight (28).withSizeKeepingCentre (28, 28));
+        r.removeFromRight (4);
+        tempoSwap.setBounds (r.removeFromRight (48).withSizeKeepingCentre (48, 28));
+        r.removeFromRight (8);
+        loadBeat.setBounds (r.removeFromLeft (112).withSizeKeepingCentre (112, 28));
+        r.removeFromLeft (10);
+        beatText = r;
+    }
+    right.removeFromTop (8);
+    balanceRow = right.removeFromTop (26);
+    balance.setBounds (balanceRow.withTrimmedLeft (170));
+    right.removeFromTop (10);
+    notes.setBounds (right);
 }
 
 //==============================================================================

@@ -36,6 +36,10 @@ A complete vocal chain as a VST3 / AU / Standalone plug-in for macOS (Apple Sili
   - Options (arrow on the button): style (Natural, Pop, R&B, Hip-Hop, Trap / Rage, Lo-fi), Character (Natural ↔ Aggressive), Effects (Dry ↔ Wet). Show Before / Show After, Undo Auto Mix.
   - Lists every decision with the measurement behind it. Every change is a normal setting: edit, lock, undo, or blend with Intensity. Pitch modules are not touched.
   - Style values are common mixing conventions, not any artist's chain.
+- **Mix to a beat** (Auto Mix panel → Load Beat, or drop the instrumental on the panel):
+  - Estimates the beat's tempo (with the half / double-time alternative, switchable), key, loudness, spectrum, sub and air.
+  - Auto Mix then sets your vocal's loudness relative to the beat (**Vocal vs Beat**, -6…+6 dB), moves the presence bell to where the beat covers the vocal most, raises the low cut for heavy 808s, matches air to the beat, sets Tempo (delay sync, reverb pre-delay) and Key / Scale from it.
+  - Suggestions for the beat (EQ dip, headroom) are listed but never applied. The beat is not played back yet (standalone studio is the next phase).
 - **Your vocal** can come from a file, by drag-and-drop, or from **Learn**, which records it from playback through the plug-in.
 - **Presets:**
   - 26 factory presets in three variants each (Natural / Medium / Aggressive): Factory, Underground and Westwood.
@@ -77,7 +81,9 @@ All numbers come from this repository's test tools. The same tests run on every 
 | Match, `reference_samevoice.flac` vs `my_vocal.flac`, 100 % | quality 23 → 56 |
 | Real-time safety | identical output at block sizes 1–2048; random automation of all parameters stays finite and under the ceiling; bypass = dry signal delayed by the latency |
 | CPU (every module on, stereo 48 kHz) | about 2.5 % of one core; worst single block at 192 kHz about 25 % of real time |
-| Plug-in self-test (`VocalMatcherAppTests --selftest`) | 64 checks: presets, locks, undo, slots, user presets, state restore, bus layouts, bypass, Match through the processor |
+| Beat analysis, synthetic beats 75–174 BPM, 44.1–96 kHz | tempo within 1 BPM (75 / 174 BPM: estimate or its half / double alternative); key found on every beat with chords; pads / noise get tempo confidence 0 |
+| Auto Mix to a beat | vocal within 1 dB of beat LUFS + balance; masking band found and the presence bell moved there |
+| Plug-in self-test (`VocalMatcherAppTests --selftest`) | 86 checks: presets, locks, undo, slots, user presets, state restore, bus layouts, bypass, Match, Auto Mix and beat loading through the processor |
 | pluginval | strictness 10: passed (macOS, Windows and Linux VST3 on CI) |
 | auval (macOS AU) | passed on CI |
 
@@ -85,7 +91,8 @@ All numbers come from this repository's test tools. The same tests run on every 
 - A match moves your vocal toward the reference's tone and dynamics. It cannot turn one voice into another, and the quality score reflects that: on the bundled test vocals, a different voice reaches 42 and the same voice reaches 56.
 - Use an isolated vocal as the reference, not a full mix. A full mix carries the instruments' tone into the match.
 - The key estimate is a guess from the pitch histogram. Match only sets Key/Scale when the estimate is reliable and confident (and Auto-Tune is not locked); otherwise set them yourself.
-- The test vocals in `test-audio/` are synthetic. Results on your own recordings will differ.
+- The test vocals in `test-audio/` and the test beats are synthetic. Results on your own recordings will differ.
+- Beat tempo and key are estimates: tempo can be half / double (use the x2 / 1/2 button), key can be the relative major / minor. One tempo and key per file.
 - Artist presets reflect described or measured traits, not the artists' real chains (see each preset's notes).
 - The Mac build is ad-hoc signed, not notarized, so you must clear the quarantine flag once (see install). The Windows build is not code-signed, so SmartScreen may warn about the standalone app.
 - The pitch engine follows one voice. Harmonies, chords or a reference track bleeding into the mic confuse it, as they do any monophonic tuner.
@@ -181,10 +188,10 @@ Notes:
 | `prototype/js/params.js`, `presets.js` | Single source of truth for the 85 parameters and 26 presets (gate, extra EQ bells and saturator oversampling exist only in the C++ engine) |
 | `tools/gen-cpp-tables.js` | Generates `Source/generated/*.h` from them (`--check` is run on CI) |
 | `Source/dsp/` | Real-time engine (`Engine`) and pitch engine (YIN detection + TD-PSOLA). Plain C++17, no JUCE |
-| `Source/core/` | Parameters, analysis and Match (ports of the prototype's `analysis.js` and `match.js`), and Auto Mix (`AutoMix.*`) |
+| `Source/core/` | Parameters, analysis and Match (ports of the prototype's `analysis.js` and `match.js`), Auto Mix (`AutoMix.*`) and beat analysis (`Beat.*`) |
 | `Source/PluginProcessor.*` | Host parameters, undo, presets, slots, locks, sources, background match, state |
 | `Source/PluginEditor.*`, `Source/ui/` | Editor: theme and fonts, knobs and controls, panels |
-| `Tests/VocalMatcherTests.cpp` | DSP, parity, pitch, real-time, robustness, preset and CPU tests; `--match` on two files; `--pitchreport [FILE]` prints detailed pitch-engine measurements; `--automix FILE [STYLE CHAR FX]` prints Auto Mix's decisions for a file |
+| `Tests/VocalMatcherTests.cpp` | DSP, parity, pitch, real-time, robustness, preset and CPU tests; `--match` on two files; `--pitchreport [FILE]` prints detailed pitch-engine measurements; `--automix FILE [STYLE CHAR FX]` prints Auto Mix's decisions for a file; `--beat FILE` prints a beat's tempo / key / loudness |
 | `Tests/AppTests.cpp` | Plug-in self-test and editor snapshots |
 | `Resources/fonts/` | Inter and JetBrains Mono (SIL Open Font License, see `OFL-*.txt`) |
 | `test-audio/` | Synthetic test vocals |

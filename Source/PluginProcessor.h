@@ -36,6 +36,18 @@ struct MatchInfo
     juce::String styleName;
     juce::StringArray notes;            // one line per decision, with its measurement
     float lufsAfter = 0, truePeakAfter = 0, compGrAfter = 0;
+    juce::String beatName;              // the beat Auto Mix used (empty = none)
+    float lufsTarget = -18;
+};
+
+/** Display data for the loaded instrumental (beat). Tempo / key are estimates from the audio. */
+struct BeatInfo
+{
+    bool loaded = false, analysing = false;
+    juce::String name, path, error;
+    float bpm = 0, bpmAlternative = 0, tempoConfidence = 0, lufs = -200, peakDb = -200, durationSec = 0;
+    juce::String keyText;               // "A minor (est. 88%)", "... (unclear)" or empty
+    bool keyReliable = false;
 };
 
 /** Auto Mix settings (saved with the session; they are inputs to Auto Mix, not real-time parameters). */
@@ -43,6 +55,7 @@ struct AutoMixPrefs
 {
     int style = vm::kStylePop;
     float character = 0.5f, effects = 0.5f;
+    float balanceDb = 0.0f;   // vocal loudness re the beat (-6..+6 dB), used when a beat is loaded
 };
 
 class VocalMatcherProcessor : public juce::AudioProcessor,
@@ -162,6 +175,13 @@ public:
     void startAutoMix();
     bool isAutoMixRunning() const { return matching.load() && runningAutoMix; }
     AutoMixPrefs autoMixPrefs;
+
+    // Beat / instrumental (analysed for Auto Mix: loudness, masking, tempo, key; not played back yet)
+    void loadBeatFile (const juce::File& file);
+    void clearBeat();
+    /** Use the half / double-time alternative as the tempo (the estimate can be an octave off). */
+    void swapBeatTempo();
+    const BeatInfo& getBeat() const { return beatInfo; }
     /** Put back the settings from before the last Match / Auto Mix (one undo step). */
     void revertLastMatch();
     /** Before / after comparison of the last Match / Auto Mix (switches the settings, undoable). */
@@ -218,6 +238,10 @@ private:
 
     SourceInfo refInfo, tgtInfo;
     std::shared_ptr<vm::AudioData> refAudio, tgtAudio;
+    BeatInfo beatInfo;
+    std::shared_ptr<const vm::BeatAnalysis> beatAnalysis;
+    float pendingBeatBpm = 0;          // tempo choice to restore after a session reload
+    void updateBeatInfo();
 
     // learn from playback (audio thread -> FIFO -> message thread)
     std::atomic<bool> learning { false };

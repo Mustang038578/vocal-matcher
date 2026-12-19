@@ -1,4 +1,5 @@
 #include "AutoMix.h"
+#include "Beat.h"
 #include "../dsp/DspCore.h"
 #include <algorithm>
 #include <cmath>
@@ -50,34 +51,6 @@ std::string fmt (const char* f, ...)
     std::vsnprintf (buf, sizeof buf, f, ap);
     va_end (ap);
     return buf;
-}
-
-void fft (std::vector<std::complex<double>>& a)
-{
-    const size_t n = a.size();
-    for (size_t i = 1, j = 0; i < n; ++i)
-    {
-        size_t bit = n >> 1;
-        for (; j & bit; bit >>= 1) j ^= bit;
-        j ^= bit;
-        if (i < j) std::swap (a[i], a[j]);
-    }
-    for (size_t len = 2; len <= n; len <<= 1)
-    {
-        const double ang = -2 * kPi / (double) len;
-        const std::complex<double> wl (std::cos (ang), std::sin (ang));
-        for (size_t i = 0; i < n; i += len)
-        {
-            std::complex<double> w (1);
-            for (size_t k = 0; k < len / 2; ++k)
-            {
-                const auto u = a[i + k], v = a[i + k + len / 2] * w;
-                a[i + k] = u + v;
-                a[i + k + len / 2] = u - v;
-                w *= wl;
-            }
-        }
-    }
 }
 
 double percentileOf (std::vector<double> v, double q)
@@ -225,7 +198,7 @@ VocalMeasure measureVocal (const AudioData& in, bool withPitch)
         double ms = 0;
         for (int i = 0; i < N; ++i) { const double v = x[off + (size_t) i]; ms += v * v; buf[(size_t) i] = v * win[(size_t) i]; }
         frameDb[fr] = 10 * std::log10 (ms / N + 1e-20);
-        fft (buf);
+        fftRadix2 (buf);
         double hf = 0;
         for (int k = 0; k < nb; ++k)
         {
@@ -344,7 +317,11 @@ AutoMixResult runAutoMix (const AudioData& vocalIn, const ParamSet& current, con
                           ProgressFn progress, const std::atomic<bool>* abort)
 {
     AutoMixResult res;
-    res.lufsTarget = kLufsTarget;
+    const BeatAnalysis* beat = s.beat != nullptr && s.beat->valid ? s.beat : nullptr;
+    const double balance = std::clamp (s.balanceDb, -6.0, 6.0);
+    const double lufsTarget = beat ? std::clamp (beat->lufs + balance, -24.0, -10.0) : kLufsTarget;
+    res.lufsTarget = lufsTarget;
+    res.usedBeat = beat != nullptr;
     auto prog = [&] (double f, const std::string& l) { if (progress) progress (f, l); };
     auto aborted = [&] { return abort != nullptr && abort->load(); };
     auto& notes = res.notes;
@@ -362,6 +339,11 @@ AutoMixResult runAutoMix (const AudioData& vocalIn, const ParamSet& current, con
     const double ef = 2.0 * std::clamp (s.effects, 0.0, 1.0);
     notes.push_back (fmt ("Style %s, character %d %%, effects %d %%. Measured: sung level %.1f dBFS, loudness %.1f LUFS, crest %.1f dB.",
                           kMixStyleNames[st], (int) std::lround (c * 100), (int) std::lround (s.effects * 100), m.activeLevelDb, m.lufs, m.crestDb));
+
+    if (beat)
+        notes.push_back (fmt ("Beat: %.1f LUFS, peak %.1f dBFS. Vocal loudness target %.1f LUFS (beat %+.1f dB%s). This assumes the beat plays at unity gain in your session.",
+                              beat->lufs, beat->peakDb, lufsTarget, balance,
+                              std::abs (lufsTarget - (beat->lufs + balance)) > 0.05 ? ", limited to -24..-10 LUFS" : ""));
 
     ParamSet p = current;
     auto set = [&] (int id, double v) { setFree (p, locks, id, v); };
@@ -395,6 +377,16 @@ AutoMixResult runAutoMix (const AudioData& vocalIn, const ParamSet& current, con
     double hpf = m.lowestF0 > 0 ? std::clamp (0.7 * m.lowestF0, 60.0, 140.0) : 90.0;
     if (st == kStyleNatural || st == kStyleLofi) hpf = std::max (60.0, hpf * 0.9);
     if (m.rumbleDb > -10) hpf = std::max (hpf, 90.0);
+    if (beat && beat->subDb > 6)
+    {
+        const double want = m.lowestF0 > 0 ? std::min (100.0, 0.85 * m.lowestF0) : 100.0;
+        if (want > hpf + 1)
+        {
+            hpf = want;
+            notes.push_back (fmt ("The beat's sub (40-100 Hz) is %.1f dB above its 200-1000 Hz band: low cut raised to %.0f Hz to keep the vocal out of the 808 / kick range%s.",
+                                  beat->subDb, hpf, m.lowestF0 > 0 && hpf < 99.5 ? " (limited by your lowest notes)" : ""));
+        }
+    }
     set (eq_hpf, hpf);
     notes.push_back (m.lowestF0 > 0
         ? fmt ("Low cut %.0f Hz: your lowest sung notes are around %.0f Hz; rumble below 70 Hz is %.0f dB re the 150-400 Hz band.", p[eq_hpf], m.lowestF0, m.rumbleDb)
@@ -451,11 +443,17 @@ AutoMixResult runAutoMix (const AudioData& vocalIn, const ParamSet& current, con
     }
 
     {
-        double air = std::clamp ((R.airTarget - m.airDb) * 0.6, -4.0, 5.0);
+        double airTarget = R.airTarget;
+        if (beat && beat->airDb > -39 && st != kStyleLofi && beat->airDb + 1 > airTarget)
+        {
+            airTarget = std::min (R.airTarget + 4, beat->airDb + 1);
+            notes.push_back (fmt ("The beat is bright (air %.1f dB re 1-4 kHz): vocal air target raised from %.1f to %.1f dB so the top end is not buried.", beat->airDb, R.airTarget, airTarget));
+        }
+        double air = std::clamp ((airTarget - m.airDb) * 0.6, -4.0, 5.0);
         if (air > 2 && m.noiseMeasured && snr < 40) air = 2;
         set (eq_highGain, air); set (eq_highFreq, 10000);
-        notes.push_back (fmt ("High shelf %+.1f dB at 10 kHz: air (10-14 kHz re 1-4 kHz) measured %.1f dB, style target %.1f dB%s.",
-                              p[eq_highGain], m.airDb, R.airTarget, air == 2 && snr < 40 ? " (limited: hiss)" : ""));
+        notes.push_back (fmt ("High shelf %+.1f dB at 10 kHz: air (10-14 kHz re 1-4 kHz) measured %.1f dB, target %.1f dB%s.",
+                              p[eq_highGain], m.airDb, airTarget, air == 2 && snr < 40 ? " (limited: hiss)" : ""));
     }
     set (eq_lpf, R.lpf);
     if (R.lpf < 19999) notes.push_back (fmt ("High cut %.0f Hz: part of the %s sound.", R.lpf, kMixStyleNames[st]));
@@ -484,7 +482,13 @@ AutoMixResult runAutoMix (const AudioData& vocalIn, const ParamSet& current, con
         ParamSet e = p;
         auto sf = [&] (int id, double v) { setFree (e, locks, id, v); };
         const double rv = R.revMix * ef, dl = R.dlyMix * ef, db = R.dblMix * ef;
-        sf (reverb_on, rv >= 1 ? 1 : 0); sf (reverb_mix, std::min (40.0, rv)); sf (reverb_decay, R.revDecay); sf (reverb_predelay, R.revPre); sf (reverb_tone, R.revTone);
+        double pre = R.revPre;
+        if (beat && beat->bpm > 0 && beat->tempoConfidence >= 0.3)
+        {   // the tempo-synced value (1/64 or 1/32 note) closest to the style's pre-delay
+            const double a64 = 60000.0 / beat->bpm / 16, a32 = 60000.0 / beat->bpm / 8;
+            pre = std::clamp (std::abs (a64 - R.revPre) <= std::abs (a32 - R.revPre) ? a64 : a32, 10.0, 80.0);
+        }
+        sf (reverb_on, rv >= 1 ? 1 : 0); sf (reverb_mix, std::min (40.0, rv)); sf (reverb_decay, R.revDecay); sf (reverb_predelay, pre); sf (reverb_tone, R.revTone);
         sf (delay_on, dl >= 1 ? 1 : 0); sf (delay_mix, std::min (35.0, dl)); sf (delay_division, R.dlyDiv); sf (delay_feedback, R.dlyFb); sf (delay_tone, 5000);
         sf (double_on, db >= 1 ? 1 : 0); sf (double_mix, std::min (50.0, db));
         sf (chorus_on, 0);
@@ -575,20 +579,96 @@ AutoMixResult runAutoMix (const AudioData& vocalIn, const ParamSet& current, con
                               p[delay_on] > 0.5 ? fmt ("%.0f %% at %s", p[delay_mix], choiceLabel (delay_division, (int) p[delay_division]).c_str()).c_str() : "off",
                               p[double_on] > 0.5 ? fmt ("%.0f %%", p[double_mix]).c_str() : "off", ef));
 
-    for (int pass = 0; pass < 3; ++pass)
+    auto levelLoop = [&] (double progBase)
     {
-        if (aborted()) { res.error = "Cancelled"; return res; }
-        prog (0.85 + 0.03 * pass, "Setting the output level");
-        const AudioData out = renderOffline (vocal, p);
-        const VocalMeasure o = measureVocal (out, false);
-        if (! o.valid || ! o.lufsFinite) break;
-        const double err = kLufsTarget - o.lufs;
-        if (std::abs (err) < 0.3) break;
-        // the output knob tops out at +12 dB; the rest goes to compressor makeup (up to +10 dB)
-        const double want = p[global_output] + err;
-        const double over = std::max (0.0, want - 12.0);
-        if (over > 0 && ! locks.test (comp_makeup)) set (comp_makeup, std::min (10.0, p[comp_makeup] + over));
-        set (global_output, want);
+        for (int pass = 0; pass < 3; ++pass)
+        {
+            if (aborted()) return false;
+            prog (progBase + 0.03 * pass, "Setting the output level");
+            const AudioData out = renderOffline (vocal, p);
+            const VocalMeasure o = measureVocal (out, false);
+            if (! o.valid || ! o.lufsFinite) break;
+            const double err = lufsTarget - o.lufs;
+            if (std::abs (err) < 0.3) break;
+            // the output knob tops out at +12 dB; the rest goes to compressor makeup (up to +10 dB)
+            const double want = p[global_output] + err;
+            const double over = std::max (0.0, want - 12.0);
+            if (over > 0 && ! locks.test (comp_makeup)) set (comp_makeup, std::min (10.0, p[comp_makeup] + over));
+            set (global_output, want);
+        }
+        return true;
+    };
+    if (! levelLoop (beat ? 0.78 : 0.85)) { res.error = "Cancelled"; return res; }
+
+    if (beat)
+    {
+        // ---- masking: where in 1.6-5 kHz is the beat loudest compared with the vocal at its final level ----
+        auto worstMask = [&] (const ParamSet& q, double atHz, double& hzOut)
+        {
+            std::vector<double> vh, vd;
+            thirdOctaveSpectrum (renderOffline (vocal, q), vh, vd);
+            double worst = -1e9;
+            for (size_t i = 0; i < vh.size(); ++i)
+                for (size_t j = 0; j < beat->bandHz.size(); ++j)
+                    if (std::abs (beat->bandHz[j] - vh[i]) < 1 && vh[i] >= 1550 && vh[i] <= 5100)
+                    {
+                        const double d = beat->bandDb[j] - vd[i];
+                        if (atHz > 0 ? std::abs (std::log2 (vh[i] / atHz)) < 0.01 : d > worst) { worst = d; hzOut = vh[i]; }
+                    }
+            return worst;
+        };
+        prog (0.88, "Comparing your vocal with the beat");
+        double mHz = 0;
+        const double M = worstMask (p, 0, mHz);
+        res.maskHz = mHz; res.maskDb = M;
+        const bool nearHarsh = p[eq_hmGain] < -0.5 && std::abs (std::log2 (mHz / std::max (1.0, (double) p[eq_hmFreq]))) < 1.0 / 3;
+        if (mHz > 0 && M > 3 && ! nearHarsh && ! locks.test (eq_midGain) && ! locks.test (eq_midFreq))
+        {
+            const double boost = std::clamp (0.5 * (M - 3) + 1, 1.0, 3.0);
+            const double was = p[eq_midGain], wasHz = p[eq_midFreq];
+            // keep the style's presence lift when the band is close to it; otherwise the bell moves
+            const bool close = std::abs (std::log2 (mHz / std::max (1.0, wasHz))) < 2.0 / 3;
+            set (eq_midGain, close ? std::max (was, boost) : boost); set (eq_midFreq, mHz); set (eq_midQ, 1.0);
+            notes.push_back (fmt ("Masking: at %.0f Hz the beat is %.1f dB louder than your vocal (1/3-octave, 1.6-5 kHz). Presence bell moved from %+.1f dB at %.0f Hz to %+.1f dB at %.0f Hz.",
+                                  mHz, M, was, wasHz, p[eq_midGain], mHz));
+            if (! levelLoop (0.9)) { res.error = "Cancelled"; return res; }
+        }
+        else if (mHz > 0 && M > 3)
+            notes.push_back (fmt ("Masking: at %.0f Hz the beat is %.1f dB louder than your vocal; no vocal boost there (%s).", mHz, M,
+                                  nearHarsh ? "it is next to the harshness cut" : "the presence bell is locked"));
+        else if (mHz > 0)
+            notes.push_back (M > 0 ? fmt ("Masking: the beat is at most %.1f dB above your vocal in 1.6-5 kHz (at %.0f Hz): no presence change needed.", M, mHz)
+                                   : fmt ("Masking: the beat stays at least %.1f dB below your vocal in 1.6-5 kHz (closest at %.0f Hz): no presence change needed.", -M, mHz));
+        if (mHz > 0) { double h2 = 0; res.maskAfterDb = worstMask (p, mHz, h2); }
+        if (mHz > 0 && M > 3)
+            res.beatAdvice.push_back (fmt ("Dip the beat about %.1f dB at %.0f Hz (bell, Q about 1.5), or sidechain that band to the vocal. Not applied: Vocal Matcher does not process the beat.",
+                                           std::clamp (M - 3, 1.5, 4.0), mHz));
+        if (beat->peakDb > -3 && lufsTarget > beat->lufs - 6)
+            res.beatAdvice.push_back (fmt ("The beat peaks at %.1f dBFS: with the vocal on top the mix bus may clip. Turn the beat down (or use a limiter on the master) - the balance stays the same if you lower both.", beat->peakDb));
+
+        // ---- tempo / key from the beat (estimates; not blended with Intensity) ----
+        if (beat->bpm > 0 && beat->tempoConfidence >= 0.3)
+        {
+            set (global_tempo, beat->bpm);
+            notes.push_back (fmt ("Tempo %.1f BPM from the beat (estimate; %.1f BPM is the half / double-time alternative). Used for the tempo-synced delay when the host sends no tempo; in a DAW the host tempo wins. Reverb pre-delay %.0f ms (tempo-synced).",
+                                  beat->bpm, beat->bpmAlternative, p[reverb_predelay]));
+        }
+        else notes.push_back ("Tempo: no steady beat found - tempo left unchanged.");
+        if (beat->key.reliable && beat->key.key >= 0)
+        {
+            const int curScale = (int) p[autotune_scale];
+            if (locks.test (autotune_key) || locks.test (autotune_scale))
+                notes.push_back ("Key: estimated from the beat but your Key / Scale are locked - left unchanged.");
+            else if (curScale > 1)
+                notes.push_back (fmt ("Key: the beat sounds like %s %s; your scale (%s) was kept. Set it by hand if you want the beat's key.", kChoices_autotune_key[beat->key.key],
+                                      beat->key.scale ? "minor" : "major", kChoices_autotune_scale[curScale]));
+            else
+            {
+                set (autotune_key, beat->key.key); set (autotune_scale, beat->key.scale);
+                notes.push_back (fmt ("Key %s %s from the beat (estimate, confidence %.0f %%) for Auto-Tune.", kChoices_autotune_key[beat->key.key], beat->key.scale ? "minor" : "major", beat->key.confidence * 100));
+            }
+        }
+        else notes.push_back ("Key: the beat's key is not clear enough to set Auto-Tune (no change).");
     }
     res.proposed = p;
 
@@ -599,10 +679,11 @@ AutoMixResult runAutoMix (const AudioData& vocalIn, const ParamSet& current, con
     {
         if (locks.test ((size_t) id)) continue;
         const ParamDef& d = kParams[id];
-        if (! d.preset && id != global_output) continue;
+        if (! d.preset && id != global_output && id != global_tempo) continue;
         const double a = current[(size_t) id], b = p[(size_t) id];
         if (a == b) continue;
-        if (d.type == PType::Float || d.type == PType::Int) fin[(size_t) id] = sanitize (id, a + (b - a) * k);
+        if (id == global_tempo) fin[(size_t) id] = (float) (k > 0 ? b : a);
+        else if (d.type == PType::Float || d.type == PType::Int) fin[(size_t) id] = sanitize (id, a + (b - a) * k);
         else if (k > 0) fin[(size_t) id] = (float) b;
     }
     res.params = fin;
@@ -612,8 +693,9 @@ AutoMixResult runAutoMix (const AudioData& vocalIn, const ParamSet& current, con
     res.after = measureVocal (finalOut, false);
     res.after.truePeakDb = truePeakDb (finalOut);
     if (res.after.valid)
-        notes.push_back (fmt ("Output %+.1f dB: result %.1f LUFS (target %.0f LUFS at 100 %% intensity), true peak %.1f dBTP.",
-                              fin[global_output], res.after.lufs, kLufsTarget, res.after.truePeakDb));
+        notes.push_back (fmt ("Output %+.1f dB: result %.1f LUFS (target %.1f LUFS at 100 %% intensity), true peak %.1f dBTP.",
+                              fin[global_output], res.after.lufs, lufsTarget, res.after.truePeakDb));
+    for (auto& a : res.beatAdvice) notes.push_back ("Beat suggestion: " + a);
     res.ok = true;
     prog (1, "Done");
     return res;

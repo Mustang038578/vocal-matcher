@@ -15,6 +15,7 @@
 // The result is a normal ParamSet: editable, undoable, lockable and blendable with Intensity.
 #pragma once
 #include "Analysis.h"
+#include "Beat.h"
 #include "Match.h"
 #include "Params.h"
 #include <atomic>
@@ -32,6 +33,11 @@ struct AutoMixSettings
     double character = 0.5;   // 0 = natural / gentle, 1 = aggressive
     double effects = 0.5;     // 0 = dry (no time effects), 0.5 = style default, 1 = twice the style default
     double intensity = 100;   // 0..100 % blend from the current settings to the proposal
+    // Optional instrumental. With a beat: the loudness target follows the beat, the presence bell
+    // moves to where the beat masks the vocal most, the low cut / air respond to the beat's sub and
+    // air, and tempo / key are taken from the beat (estimates; tempo and key are not blended).
+    const BeatAnalysis* beat = nullptr;
+    double balanceDb = 0;     // -6..+6: vocal loudness re the beat's integrated loudness
 };
 
 /** Measurements of one vocal (raw input or a render). Levels in dBFS unless noted. */
@@ -76,6 +82,10 @@ struct AutoMixResult
     std::vector<std::string> notes;           // one line per decision, with the measurement behind it
     int passes = 0;
     double lufsTarget = -18;
+    bool usedBeat = false;
+    double maskHz = 0, maskDb = 0;            // worst 1.6-5 kHz band where the beat is above the vocal (dB), before the boost
+    double maskAfterDb = 0;                   // the same band after the proposal
+    std::vector<std::string> beatAdvice;      // suggestions for the beat (never applied: the beat is not processed)
 };
 
 AutoMixResult runAutoMix (const AudioData& vocal, const ParamSet& current, const LockSet& locks, const AutoMixSettings& settings,

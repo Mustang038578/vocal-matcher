@@ -20,7 +20,7 @@ This file is the running status of the project. It is updated at the end of ever
 | Requested | Today |
 |---|---|
 | AUTO MIX (vocal alone, no reference) | Done (Phase 3), see section 5 |
-| Vocal-to-beat matching | Missing (Match only compares two vocals) |
+| Vocal-to-beat matching | Done (Phase 4), see section 6. Beat playback and mixing are Phase 5. |
 | Live recording studio, takes, WAV export, built-in mixer, instrumental playback | Missing. Standalone uses JUCE's stock wrapper (device settings and mic only). |
 | Noise gate / expander | Done (Phase 2): side-chain high-passed, hysteresis, hold, range 0-40 dB, tested for clicks |
 | Detailed EQ for automatic mud / harshness cuts | Done (Phase 2): Low-Mid and Harsh bells added (5 bands + 2 filters) |
@@ -61,7 +61,7 @@ This file is the running status of the project. It is updated at the end of ever
 | 1 Foundation | Audit, prototype-compatible test mode, parameter additions, preset search / recent | done except preset search / recently used |
 | 2 Processing | Oversampled saturator, two extra EQ bells (low-mid, harsh), noise gate / expander | done (tests: `VocalMatcherTests --modules`) |
 | 3 Auto Mix | Measured analysis -> full editable chain, style / character / effects controls, explanations, intensity, closed-loop gain staging | done (tests: `VocalMatcherTests --automix`, app self-test) |
-| 4 Beat matching | Instrumental import, tempo / key, masking analysis, vocal-to-beat balance, recommendations | planned |
+| 4 Beat matching | Instrumental import, tempo / key, masking analysis, vocal-to-beat balance, recommendations | done (tests: `VocalMatcherTests --beat`, `--automix`, app self-test). Beat playback is Phase 5 |
 | 5 Recording studio | Standalone: device / input selection, monitoring (dry / processed, low latency), record / takes / WAV export, instrumental playback, mixer | planned |
 | 6 AI production | Prompt -> chain, cleanup (gate / de-noise / plosive / breath), doubles / octave / harmony layers, suggestions | planned |
 | 7 Finishing | Mix report (true peak, correlation), automation review, performance, full QA, docs | planned |
@@ -93,14 +93,49 @@ This file is the running status of the project. It is updated at the end of ever
 - No input trim stage: a very quiet recording (sung level under about -40 dBFS) may not reach the compression target. Auto Mix says so in its notes.
 - Spectral measurements use long-term averages; a vocal with very different sections (whisper + belt) gets one compromise setting.
 - No noise reduction, de-click, de-plosive or breath control yet (Phase 6). The gate is not a substitute for noise reduction.
-- Auto Mix does not know the instrumental yet; vocal-to-beat balance is Phase 4.
+- Without a beat, Auto Mix targets -18 LUFS for the vocal on its own. With a beat, see section 6.
 
-## 6. Status for a commercial release
+## 6. Beat matching (Phase 4) — what it does and how it is checked
 
-**Real and tested:** everything in the chain, Match, Auto Mix, presets, session tools, state, CI builds for macOS / Windows / Linux with pluginval (strictness 10) and auval.
+Load the instrumental in the Auto Mix panel (Load Beat or drop the file on the panel). The beat is
+analysed once; only the measurements are kept (not the audio). The beat is never processed or played
+by Vocal Matcher yet (playback and the mixer are Phase 5).
 
-**Simulated / approximate (stated in the UI and docs):** artist presets describe traits, not the artists' chains; the key estimate; style targets in Auto Mix are conventions; true peak is a 4x interpolation estimate.
+**Beat analysis** (`analyzeBeat`, `Source/core/Beat.cpp`, first 3 minutes):
+- Tempo: onset strength = positive change of level in about 40 log-spaced bands (30 Hz – 8 kHz, 5.8 ms hop), slow trend removed; its autocorrelation is scored at 4 (coarse) and 8 (fine) multiples of each candidate period, 60–200 BPM, with a mild preference around 120 BPM; folded into 70–180 BPM. The half / double tempo is reported as the alternative and can be chosen with the x2 / 1/2 button. Confidence = how far that periodicity stands above the rest of the autocorrelation (z-score, mapped 0–1).
+- Key: spectral peaks 65 Hz – 4.2 kHz (FFT 16384) folded into 12 pitch classes (A = 440 Hz assumed), Krumhansl profiles (the same as the vocal key estimate); only used when reliable.
+- Loudness (BS.1770 integrated), peak, 1/3-octave long-term spectrum (frames within 30 dB of the loudest), sub (40–100 Hz vs 200–1000 Hz) and air (10–14 kHz vs 1–4 kHz, per-Hz).
 
-**Not built yet:** beat matching (4), standalone recording studio and mixer (5), AI production tools — prompt generator, cleanup, harmony / layers, suggestions (6), mix report and finishing work (7), preset search / recently used, graphical pitch editing, low-latency live monitoring mode.
+**What Auto Mix does with it** (all ordinary parameters, undoable, editable, lockable):
+- Loudness target for the vocal = beat LUFS + Vocal vs Beat (-6…+6 dB, 0 = equal integrated loudness), limited to -24…-10 LUFS. This assumes the beat plays at unity gain in the session.
+- Masking: renders the vocal at its final level, compares its 1/3-octave spectrum with the beat's in 1.6–5 kHz; if the beat is more than 3 dB above the vocal in a band, the presence bell moves there with +1…+3 dB (not next to a harshness cut; it keeps the style's lift when the band is close to it), and the level is set again.
+- Strong beat sub (> 6 dB): vocal low cut raised to 100 Hz (or 0.85 × the lowest sung note if that is lower).
+- Bright beat: the vocal's air target is raised toward the beat's air (+1 dB, at most +4 dB over the style; not for Lo-fi).
+- Tempo (if confidence ≥ 0.3) → the Tempo parameter (used by the synced delay when the host sends no tempo; in a DAW the host tempo wins) and a tempo-synced reverb pre-delay (1/64 or 1/32 note, whichever is closer to the style value, 10–80 ms). Tempo is switched, not blended, by Intensity.
+- Key (if reliable, Key / Scale not locked, current scale major or minor) → Auto-Tune Key / Scale.
+- Suggestions for the beat (never applied): an EQ dip where it masks the vocal, and a warning when the beat peaks above -3 dBFS.
+
+**Tests with a known answer** (synthetic beats: kick, snare on 2 / 4, 8th-note hats, chords + bass in A minor or C major):
+- Tempo within 1 BPM at 90 / 128 / 140 / 100 / 95 / 120 BPM and 44.1 / 48 / 96 kHz, including drums only, kick + chords only, and a noise bed. At 75 and 174 BPM the test accepts the estimate or its alternative (half / double-time ambiguity): 75 BPM is found directly; 174 BPM comes out as 87 with 174 as the alternative.
+- Key A minor / C major found on every case with chords; drums only and noise are marked unreliable.
+- Sustained pad and plain noise get tempo confidence 0 (Auto Mix then leaves the tempo alone).
+- Beat LUFS follows gain exactly (6.02 dB for 6.02 dB).
+- Auto Mix with a beat: vocal within 1 dB of beat LUFS + balance (0, -4, +3 dB); tempo, key and synced pre-delay set; Intensity 0 changes nothing; locked Key / Scale / Tempo untouched; a beat with a loud 3 kHz band moves the presence bell there and gives a beat suggestion; a dark beat gives no boost.
+- Plug-in self-test: beat load in the background, x2 / 1/2 swap, session reload of the beat file and tempo choice, Auto Mix to the beat, undo restores tempo and key.
+
+**Limits (honest):**
+- Tested on synthetic beats only. Real productions (swing, half-time drums, tempo changes, sparse intros, live drums, out-of-tune samples) need testing; a tempo estimate can be an octave off (use x2 / 1/2) and a key estimate can be the relative major / minor.
+- One tempo and one key for the whole file; tempo changes and modulations are not followed.
+- Masking uses long-term averages over the whole beat and the whole vocal, not section by section, and only the 1.6–5 kHz presence region.
+- "Equal integrated loudness" is a starting point, not a rule; set Vocal vs Beat by ear.
+- The beat is not played back; to hear the result, play the beat in your DAW (or wait for the Phase 5 standalone studio).
+
+## 7. Status for a commercial release
+
+**Real and tested:** everything in the chain, Match, Auto Mix, beat analysis and beat-aware Auto Mix, presets, session tools, state, CI builds for macOS / Windows / Linux with pluginval (strictness 10) and auval.
+
+**Simulated / approximate (stated in the UI and docs):** artist presets describe traits, not the artists' chains; the key estimates (vocal and beat); the beat tempo estimate; style targets in Auto Mix are conventions; true peak is a 4x interpolation estimate.
+
+**Not built yet:** standalone recording studio, beat playback and mixer (5), AI production tools — prompt generator, cleanup, harmony / layers, suggestions (6), mix report and finishing work (7), preset search / recently used, graphical pitch editing, low-latency live monitoring mode.
 
 **Before a commercial release:** listening tests and measurements on real vocals (several singers, mics, rooms), code signing and notarisation (macOS) and signing (Windows), installer, host compatibility pass (Logic, Ableton, FL Studio, Pro Tools needs AAX + PACE signing, Reaper, Studio One, Cubase), a user manual, and a crash-reporting / support plan.

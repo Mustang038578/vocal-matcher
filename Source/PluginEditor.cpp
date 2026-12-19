@@ -203,6 +203,19 @@ void VocalMatcherEditor::chooseSourceFile (Source s)
     });
 }
 
+void VocalMatcherEditor::chooseBeatFile()
+{
+    chooser = std::make_unique<juce::FileChooser> ("Choose the beat (instrumental)", juce::File::getSpecialLocation (juce::File::userMusicDirectory),
+                                                   "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.m4a;*.ogg;*.caf");
+    juce::Component::SafePointer<VocalMatcherEditor> safe (this);
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [safe] (const juce::FileChooser& fc)
+    {
+        if (safe == nullptr) return;
+        const auto f = fc.getResult();
+        if (f.existsAsFile()) safe->proc.loadBeatFile (f);
+    });
+}
+
 void VocalMatcherEditor::showPresetMenu (juce::Component& target)
 {
     using namespace vm;

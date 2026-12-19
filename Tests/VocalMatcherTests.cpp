@@ -5,6 +5,7 @@
 //   --stress            sample rates 22.05-192 kHz, hostile input, 0..4096 blocks, re-prepare, toggling, sweeps
 //   --modules           saturator oversampling (aliasing), extra EQ bells, noise gate
 //   --automix [FILE [STYLE CHAR FX]]  Auto Mix tests, or the decisions for one file (style 0-5, 0..1, 0..1)
+//   --beat [FILE]       beat analysis tests (synthetic beats of known tempo / key), or the analysis of one file
 //   --presets           every preset x variant: finite output, peaks under the ceiling
 //   --bench             CPU cost with every module on
 //   --match REF IN [OUT.wav] [intensity]   one-click match between two audio files
@@ -15,6 +16,7 @@
 #include "dsp/Engine.h"
 #include "core/Analysis.h"
 #include "core/AutoMix.h"
+#include "core/Beat.h"
 #include "core/Match.h"
 #include "core/Params.h"
 #include <chrono>
@@ -963,6 +965,248 @@ static void autoMixReport (const std::string& file, int style, double character,
         if (r.params[(size_t) i] != defaultParams()[(size_t) i]) std::cout << "    " << kParams[i].id << " = " << formatValue (i, r.params[(size_t) i]) << "\n";
 }
 
+// ---------------------------------------------------------------------------------------------
+// Synthetic beats with a known tempo and key: kick on every beat, snare on 2 and 4, hats on 8ths,
+// one chord per bar (3 harmonics per note) and a bass on the chord root. Deterministic.
+struct SynthBeatSpec
+{
+    double bpm = 120, seconds = 20, fs = 44100;
+    std::vector<std::vector<int>> chords; // MIDI notes per bar, first = root
+    double kick = 0.7, snare = 0.25, hats = 0.08, chordAmp = 0.06, bassAmp = 0.18;
+    double hatsHpf = 6000;
+    unsigned seed = 7;
+};
+
+static AudioData synthBeat (const SynthBeatSpec& s)
+{
+    AudioData a;
+    a.sampleRate = s.fs;
+    const size_t n = (size_t) (s.seconds * s.fs);
+    std::vector<float> y (n, 0.0f);
+    std::mt19937 rng (s.seed);
+    std::uniform_real_distribution<double> U (-1, 1);
+    const double beat = 60.0 / s.bpm;
+    auto hz = [] (int midi) { return 440.0 * std::pow (2.0, (midi - 69) / 12.0); };
+    const int beats = (int) (s.seconds / beat) + 1;
+    for (int b = 0; b < beats; ++b)
+    {
+        const size_t t0 = (size_t) std::lround (b * beat * s.fs);
+        // kick: 120 -> 45 Hz sweep
+        double ph = 0;
+        for (size_t i = 0; i < (size_t) (0.35 * s.fs) && t0 + i < n; ++i)
+        {
+            const double t = i / s.fs, f = 45 + 75 * std::exp (-t / 0.04);
+            ph += 2 * kPi * f / s.fs;
+            y[t0 + i] += (float) (s.kick * std::sin (ph) * std::exp (-t / 0.12));
+        }
+        if (b % 2 == 1)
+            for (size_t i = 0; i < (size_t) (0.2 * s.fs) && t0 + i < n; ++i)
+            {
+                const double t = i / s.fs;
+                y[t0 + i] += (float) (s.snare * std::exp (-t / 0.05) * (0.7 * U (rng) + 0.3 * std::sin (2 * kPi * 190 * t)));
+            }
+        for (int h = 0; h < 2; ++h)
+        {
+            const size_t th = t0 + (size_t) std::lround (h * beat * 0.5 * s.fs);
+            double lp = 0;
+            const double c = std::exp (-2 * kPi * s.hatsHpf / s.fs);
+            for (size_t i = 0; i < (size_t) (0.05 * s.fs) && th + i < n; ++i)
+            {
+                const double w = U (rng);
+                lp = c * lp + (1 - c) * w;
+                y[th + i] += (float) (s.hats * (w - lp) * std::exp (-(i / s.fs) / 0.015));
+            }
+        }
+    }
+    if (! s.chords.empty())
+    {
+        const size_t bar = (size_t) std::lround (4 * beat * s.fs);
+        for (size_t i = 0; i < n; ++i)
+        {
+            const size_t bi = i / bar;
+            const auto& ch = s.chords[bi % s.chords.size()];
+            const double t = i / s.fs, tb = (double) (i % bar) / s.fs;
+            const double env = std::min (1.0, tb / 0.01) * std::min (1.0, (4 * beat - tb) / 0.02);
+            double v = 0;
+            for (int m : ch)
+                for (int h = 1; h <= 3; ++h) v += s.chordAmp / h * std::sin (2 * kPi * hz (m) * h * t);
+            v += s.bassAmp * (std::sin (2 * kPi * hz (ch[0] - 24) * t) + 0.3 * std::sin (4 * kPi * hz (ch[0] - 24) * t));
+            y[i] += (float) (v * env);
+        }
+    }
+    a.channels = { y, y };
+    return a;
+}
+
+static const std::vector<std::vector<int>> kAMinorBars = { { 57, 60, 64 }, { 62, 65, 69 }, { 64, 68, 71 }, { 57, 60, 64 } }; // Am Dm E Am
+static const std::vector<std::vector<int>> kCMajorBars = { { 60, 64, 67 }, { 65, 69, 72 }, { 67, 71, 74 }, { 60, 64, 67 } }; // C F G C
+
+static std::string beatText (const BeatAnalysis& b)
+{
+    static const char* names[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+    char buf[256];
+    std::snprintf (buf, sizeof buf, "%.2f BPM (alt %.2f, conf %.2f), key %s %s (conf %.2f%s), %.1f LUFS, sub %+.1f dB, air %+.1f dB",
+                   b.bpm, b.bpmAlternative, b.tempoConfidence, b.key.key >= 0 ? names[b.key.key] : "-", b.key.scale ? "minor" : "major",
+                   b.key.confidence, b.key.reliable ? "" : ", unreliable", b.lufs, b.subDb, b.airDb);
+    return buf;
+}
+
+static void testBeat()
+{
+    std::cout << "\n== Beat analysis (synthetic beats; tempo / key are known) ==\n";
+    struct Case { double bpm, fs; bool minor; bool octaveOk; };
+    for (const Case c : { Case { 90, 44100, true, false }, Case { 128, 48000, false, false }, Case { 140, 44100, true, false }, Case { 75, 44100, true, true }, Case { 174, 96000, false, true } })
+    {
+        SynthBeatSpec s;
+        s.bpm = c.bpm; s.fs = c.fs; s.chords = c.minor ? kAMinorBars : kCMajorBars;
+        const auto b = analyzeBeat (synthBeat (s));
+        // 75 and 174 BPM are half / double-time ambiguous (8th-note hats at 75 = quarter notes at 150): the
+        // true tempo must then be the estimate or its reported alternative.
+        const bool tempoOk = std::abs (b.bpm - c.bpm) <= 1.0 || (c.octaveOk && std::abs (b.bpmAlternative - c.bpm) <= 1.0);
+        const bool keyOk = b.key.key == (c.minor ? 9 : 0) && b.key.scale == (c.minor ? 1 : 0);
+        check (b.valid && tempoOk && keyOk, "beat " + std::to_string ((int) c.bpm) + " BPM " + (c.minor ? "A minor" : "C major") + " @ "
+                                                + std::to_string ((int) c.fs) + " Hz: " + beatText (b));
+    }
+    {   // drums only: tempo, no key claim
+        SynthBeatSpec s; s.bpm = 100; s.chords.clear();
+        const auto b = analyzeBeat (synthBeat (s));
+        check (b.valid && std::abs (b.bpm - 100) <= 1.0, "drums-only 100 BPM: " + beatText (b));
+    }
+    {   // kick + chords only (no hats / snare): the tempo must still be confident enough for Auto Mix (>= 0.3)
+        SynthBeatSpec s; s.bpm = 120; s.fs = 48000; s.snare = 0; s.hats = 0; s.chords = kAMinorBars;
+        const auto b = analyzeBeat (synthBeat (s));
+        check (b.valid && std::abs (b.bpm - 120) <= 1.0 && b.tempoConfidence >= 0.3, "kick + chords 120 BPM: " + beatText (b));
+    }
+    {   // with a steady noise floor 30 dB under the peaks (tape hiss / vinyl bed)
+        SynthBeatSpec s; s.bpm = 95; s.chords = kAMinorBars;
+        auto a = synthBeat (s);
+        std::mt19937 rng (5);
+        std::normal_distribution<float> nd (0.0f, (float) dbToLin (-36));
+        for (auto& c : a.channels) for (auto& v : c) v += nd (rng);
+        const auto b = analyzeBeat (a);
+        check (b.valid && std::abs (b.bpm - 95) <= 1.0 && b.key.key == 9 && b.key.scale == 1, "95 BPM A minor with a noise bed: " + beatText (b));
+    }
+    {   // no rhythm: sustained chords, and plain noise -> low tempo confidence (Auto Mix then leaves the tempo alone)
+        SynthBeatSpec s; s.bpm = 120; s.kick = 0; s.snare = 0; s.hats = 0; s.chords = { { 57, 60, 64 } };
+        const auto b = analyzeBeat (synthBeat (s));
+        AudioData nz; nz.sampleRate = 44100;
+        std::mt19937 rng (9);
+        std::normal_distribution<float> nd (0.0f, 0.1f);
+        nz.channels = { std::vector<float> (44100 * 15) };
+        for (auto& v : nz.channels[0]) v = nd (rng);
+        const auto bn = analyzeBeat (nz);
+        check (b.tempoConfidence < 0.3 && bn.tempoConfidence < 0.3, "no rhythm -> low tempo confidence: pad " + beatText (b) + " | noise " + beatText (bn));
+    }
+    {   // silence / too short are rejected
+        AudioData sil; sil.sampleRate = 44100; sil.channels = { std::vector<float> (44100 * 10, 0.0f) };
+        AudioData shortA; shortA.sampleRate = 44100; shortA.channels = { std::vector<float> (44100 * 2, 0.1f) };
+        check (! analyzeBeat (sil).valid && ! analyzeBeat (shortA).valid, "silent / 2 s beat rejected");
+    }
+    {   // loudness and spectrum: a beat at a known level
+        SynthBeatSpec s; s.bpm = 120; s.chords = kAMinorBars;
+        auto a = synthBeat (s);
+        const auto b0 = analyzeBeat (a);
+        for (auto& ch : a.channels) for (auto& v : ch) v *= 0.5f;
+        const auto b1 = analyzeBeat (a);
+        check (std::abs ((b0.lufs - b1.lufs) - 6.02) < 0.1 && b0.subDb > 0, "beat LUFS tracks gain (" + std::to_string (b0.lufs - b1.lufs) + " dB for -6.02 dB), sub " + std::to_string (b0.subDb) + " dB");
+    }
+}
+
+static void beatReport (const std::string& file)
+{
+    AudioData v;
+    if (! loadAudio (juce::File (file), v)) { std::cout << "cannot read " << file << "\n"; return; }
+    const auto b = analyzeBeat (v);
+    std::cout << (b.valid ? beatText (b) : std::string ("no analysis (silent or shorter than 4 s)")) << "\n";
+}
+
+static void testAutoMixBeat()
+{
+    std::cout << "\n[Auto Mix with a beat]\n";
+    const double fs = 48000;
+    const ParamSet cur = presetValues (presetIndexById ("default-match"), 1, defaultParams(), {});
+    const auto voice = phrasedVoice (fs, -200, 3);
+    auto scaled = [] (AudioData a, double db) { for (auto& c : a.channels) for (auto& v : c) v *= (float) dbToLin (db); return a; };
+
+    SynthBeatSpec bs; bs.bpm = 90; bs.fs = fs; bs.chords = kAMinorBars;
+    const AudioData beatA = scaled (synthBeat (bs), -6);
+    const BeatAnalysis ba = analyzeBeat (beatA);
+    check (ba.valid, "beat analysed: " + beatText (ba));
+    if (! ba.valid) return;
+
+    AutoMixSettings st;
+    st.beat = &ba;
+    const auto r = runAutoMix (voice, cur, {}, st);
+    check (r.ok && r.usedBeat, "runs with a beat");
+    if (! r.ok) return;
+    for (auto& n : r.notes) std::cout << "      " << n << "\n";
+    check (std::abs (r.after.lufs - ba.lufs) < 1.0, "vocal loudness follows the beat: " + std::to_string (r.after.lufs) + " LUFS (beat " + std::to_string (ba.lufs) + ")");
+    check (std::abs (r.params[global_tempo] - ba.bpm) < 0.01, "tempo set from the beat (" + std::to_string (r.params[global_tempo]) + " BPM)");
+    check ((int) r.params[autotune_key] == 9 && (int) r.params[autotune_scale] == 1, "key / scale set to A minor from the beat");
+    const double pre16 = 60000.0 / ba.bpm / 16, pre8 = 60000.0 / ba.bpm / 8;
+    check (r.params[reverb_on] < 0.5 || std::abs (r.params[reverb_predelay] - pre16) < 0.6 || std::abs (r.params[reverb_predelay] - pre8) < 0.6,
+           "reverb pre-delay tempo-synced (" + std::to_string (r.params[reverb_predelay]) + " ms)");
+
+    // balance
+    for (double bal : { -4.0, 3.0 })
+    {
+        AutoMixSettings sb = st; sb.balanceDb = bal;
+        const auto rb = runAutoMix (voice, cur, {}, sb);
+        check (rb.ok && std::abs (rb.after.lufs - (ba.lufs + bal)) < 1.0,
+               "balance " + std::to_string ((int) bal) + " dB: vocal " + std::to_string (rb.after.lufs) + " LUFS for beat " + std::to_string (ba.lufs) + " LUFS");
+    }
+
+    // intensity 0: nothing changes, tempo / key included
+    {
+        AutoMixSettings s0 = st; s0.intensity = 0;
+        const auto r0 = runAutoMix (voice, cur, {}, s0);
+        check (r0.ok && r0.params == cur, "intensity 0 leaves every setting (tempo / key too) as it was");
+    }
+    // locks
+    {
+        LockSet lk; lk.set (autotune_key); lk.set (autotune_scale); lk.set (global_tempo);
+        const auto rl = runAutoMix (voice, cur, lk, st);
+        check (rl.ok && rl.params[autotune_key] == cur[autotune_key] && rl.params[autotune_scale] == cur[autotune_scale] && rl.params[global_tempo] == cur[global_tempo],
+               "locked key / scale / tempo are not changed by the beat");
+    }
+
+    // masking: a beat with a loud 2.5-3.5 kHz region
+    {
+        AudioData bright = beatA;
+        {   // a sustained band of noise around 3 kHz (a bright synth / hats wash), -24 dBFS RMS
+            std::mt19937 rng (11);
+            std::normal_distribution<float> nd (0.0f, 1.0f);
+            Biquad bp = Biquad::make (BqType::bp, fs, 3000, 0, 1.5);
+            std::vector<float> w (bright.length());
+            double ms = 0;
+            for (auto& v : w) { v = (float) bp.tick (nd (rng)); ms += (double) v * v; }
+            const float g = (float) (dbToLin (-24) / std::sqrt (ms / (double) w.size()));
+            for (auto& c : bright.channels) for (size_t i = 0; i < c.size(); ++i) c[i] += g * w[i];
+        }
+        const BeatAnalysis bb = analyzeBeat (bright);
+        AutoMixSettings sm; sm.beat = &bb;
+        const auto rm = runAutoMix (voice, cur, {}, sm);
+        const bool found = rm.ok && rm.maskHz >= 2000 && rm.maskHz <= 4100 && rm.maskDb > 3;
+        check (found, "masking found near 3 kHz: " + std::to_string (rm.maskHz) + " Hz, beat " + std::to_string (rm.maskDb) + " dB above the vocal");
+        if (found)
+        {
+            for (auto& n : rm.notes) if (n.rfind ("Masking", 0) == 0 || n.rfind ("Beat suggestion", 0) == 0) std::cout << "      " << n << "\n";
+            check (std::abs (rm.params[eq_midFreq] - rm.maskHz) < 1 && rm.params[eq_midGain] >= 1 && rm.maskAfterDb < rm.maskDb - 0.5,
+                   "presence bell moved to the masked band (" + std::to_string (rm.params[eq_midGain]) + " dB), masking " + std::to_string (rm.maskDb) + " -> " + std::to_string (rm.maskAfterDb) + " dB");
+            check (! rm.beatAdvice.empty(), "beat EQ suggestion given (not applied)");
+        }
+    }
+    // a dark, quiet beat: no masking boost
+    {
+        AudioData dark = beatA;
+        for (auto& c : dark.channels) { Biquad lp = Biquad::make (BqType::lp, fs, 800, 0, 0.707); Biquad lp2 = lp; for (auto& v : c) v = (float) lp2.tick (lp.tick (v)); }
+        const BeatAnalysis bd = analyzeBeat (dark);
+        AutoMixSettings sd; sd.beat = &bd;
+        const auto rd = runAutoMix (voice, cur, {}, sd);
+        check (rd.ok && rd.maskDb <= 3 && rd.beatAdvice.empty() == (bd.peakDb <= -3), "dark beat: no masking boost (worst " + std::to_string (rd.maskDb) + " dB)");
+    }
+}
+
 static void testPresets()
 {
     std::cout << "\n[presets]\n";
@@ -1287,14 +1531,16 @@ int main (int argc, char** argv)
     if (a[0] == "--bench") bench();
     if (a[0] == "--stress") testStress();
     if (a[0] == "--modules") testModules();
-    if (a[0] == "--automix") { if (a.size() > 1 && a[1] != "-") { autoMixReport (a[1], a.size() > 2 ? std::stoi (a[2]) : 1, a.size() > 3 ? std::stod (a[3]) : 0.5, a.size() > 4 ? std::stod (a[4]) : 0.5); return 0; } testAutoMix (""); }
+    if (a[0] == "--automix") { if (a.size() > 1 && a[1] != "-") { autoMixReport (a[1], a.size() > 2 ? std::stoi (a[2]) : 1, a.size() > 3 ? std::stod (a[3]) : 0.5, a.size() > 4 ? std::stod (a[4]) : 0.5); return 0; } testAutoMix (""); testAutoMixBeat(); }
+    if (a[0] == "--beat") { if (a.size() > 1) { beatReport (a[1]); return 0; } testBeat(); }
     if (a[0] == "--vocal" && a.size() > 1) testRealVocal (a[1]);
     if (a[0] == "--pitchreport") { pitchReport (a.size() > 1 ? a[1] : ""); return 0; }
     if (a[0] == "--all" && a.size() > 1)
     {
-        testParity (a[1]); testPitch(); testRealtime(); testStress(); testModules(); testPresets(); bench();
+        testParity (a[1]); testPitch(); testRealtime(); testStress(); testModules(); testPresets(); bench(); testBeat();
         if (a.size() > 2) testRealVocal (a[2]);
         testAutoMix (a.size() > 2 ? a[2] : "");
+        testAutoMixBeat();
     }
     std::cout << "\n" << (failures == 0 ? "ALL TESTS PASSED" : std::to_string (failures) + " TEST(S) FAILED") << "\n";
     return failures == 0 ? 0 : 1;

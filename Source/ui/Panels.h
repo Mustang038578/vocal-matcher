@@ -20,6 +20,7 @@ public:
     virtual void openAutoMixPanel() = 0;
     virtual void closeAutoMixPanel() = 0;
     virtual bool isAutoMixPanelOpen() const = 0;
+    virtual void chooseBeatFile() = 0;
 };
 
 //==============================================================================
@@ -227,13 +228,18 @@ private:
 };
 
 /** Auto Mix settings, actions and the explanation of every decision. Opens where the drawers open. */
-class AutoMixPanel : public juce::Component, public Refreshable
+class AutoMixPanel : public juce::Component, public Refreshable, public juce::FileDragAndDropTarget
 {
 public:
     AutoMixPanel (VocalMatcherProcessor&, EditorHost&);
     void refresh() override;
     void paint (juce::Graphics&) override;
     void resized() override;
+    // drop a beat anywhere on the panel
+    bool isInterestedInFileDrag (const juce::StringArray&) override;
+    void fileDragEnter (const juce::StringArray&, int, int) override { dragOver = true; repaint(); }
+    void fileDragExit (const juce::StringArray&) override { dragOver = false; repaint(); }
+    void filesDropped (const juce::StringArray&, int, int) override;
 
 private:
     VocalMatcherProcessor& proc;
@@ -245,6 +251,12 @@ private:
     juce::TextEditor notes;
     juce::String lastSig;
     juce::Rectangle<int> styleRow, charRow, fxRow;
+    // beat
+    PillButton loadBeat { "Load Beat...", PillButton::Kind::ghost }, tempoSwap { "x2", PillButton::Kind::ghost };
+    IconButton clearBeat { "clearbeat", Icon::close, "Remove the beat (Auto Mix then targets -18 LUFS on its own)" };
+    ValueSlider balance { "-6 dB", "+6 dB" };
+    juce::Rectangle<int> beatRow, beatText, balanceRow;
+    bool dragOver = false;
 };
 
 //==============================================================================

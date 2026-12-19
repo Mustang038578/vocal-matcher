@@ -686,6 +686,88 @@ void VocalMatcherProcessor::loadSourceFile (Source s, const juce::File& file)
     });
 }
 
+void VocalMatcherProcessor::loadBeatFile (const juce::File& file)
+{
+    beatInfo.analysing = true;
+    beatInfo.error.clear();
+    setStatus ("Reading the beat " + file.getFileName() + "...");
+    pool.addJob ([this, file, a = alive]
+    {
+        juce::AudioFormatManager fm;
+        fm.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> reader (fm.createReaderFor (file));
+        auto ba = std::make_shared<BeatAnalysis>();
+        juce::String err;
+        if (reader == nullptr) err = "Cannot open " + file.getFileName() + " (use WAV, AIFF, FLAC, MP3 or M4A).";
+        else
+        {
+            // the analysis uses up to 3 minutes; the audio is not kept (only the measurements)
+            AudioData audio;
+            const int len = (int) juce::jmin (reader->lengthInSamples, (juce::int64) (reader->sampleRate * 180.0));
+            const int ch = (int) juce::jmin (2u, reader->numChannels);
+            juce::AudioBuffer<float> buf (ch, juce::jmax (1, len));
+            buf.clear();
+            reader->read (&buf, 0, len, 0, true, ch > 1);
+            audio.sampleRate = reader->sampleRate;
+            for (int c = 0; c < ch; ++c) audio.channels.emplace_back (buf.getReadPointer (c), buf.getReadPointer (c) + len);
+            *ba = analyzeBeat (audio);
+            ba->durationSec = (double) reader->lengthInSamples / reader->sampleRate;
+            if (! ba->valid) err = file.getFileName() + " is silent or shorter than 4 seconds.";
+        }
+        juce::MessageManager::callAsync ([this, file, ba, err, a]
+        {
+            if (! a->load()) return;
+            beatInfo.analysing = false;
+            if (err.isNotEmpty()) { beatInfo.error = err; pendingBeatBpm = 0; setStatus (err); return; }
+            if (pendingBeatBpm > 0 && std::abs (ba->bpmAlternative - pendingBeatBpm) < 0.5) std::swap (ba->bpm, ba->bpmAlternative);
+            pendingBeatBpm = 0;
+            beatAnalysis = ba;
+            beatInfo.name = file.getFileName();
+            beatInfo.path = file.getFullPathName();
+            updateBeatInfo();
+            setStatus ("Beat analysed: " + juce::String (ba->bpm, 1) + " BPM (estimate)" + (beatInfo.keyText.isNotEmpty() ? ", " + beatInfo.keyText : juce::String())
+                       + ", " + juce::String (ba->lufs, 1) + " LUFS. Auto Mix will mix your vocal to it.");
+        });
+    });
+}
+
+void VocalMatcherProcessor::updateBeatInfo()
+{
+    if (beatAnalysis == nullptr) return;
+    const auto& b = *beatAnalysis;
+    beatInfo.loaded = true;
+    beatInfo.bpm = (float) b.bpm;
+    beatInfo.bpmAlternative = (float) b.bpmAlternative;
+    beatInfo.tempoConfidence = (float) b.tempoConfidence;
+    beatInfo.lufs = (float) b.lufs;
+    beatInfo.peakDb = (float) b.peakDb;
+    beatInfo.durationSec = (float) b.durationSec;
+    beatInfo.keyReliable = b.key.reliable;
+    beatInfo.keyText.clear();
+    if (b.key.key >= 0)
+        beatInfo.keyText = juce::String (kParams[autotune_key].choices[b.key.key]) + (b.key.scale ? " minor" : " major")
+                           + (b.key.reliable ? " (est. " + juce::String (juce::roundToInt (b.key.confidence * 100)) + "%)" : " (unclear)");
+    sendChangeMessageAsync();
+}
+
+void VocalMatcherProcessor::swapBeatTempo()
+{
+    if (beatAnalysis == nullptr || beatAnalysis->bpmAlternative <= 0) return;
+    auto b = std::make_shared<BeatAnalysis> (*beatAnalysis); // jobs in flight keep the old copy
+    std::swap (b->bpm, b->bpmAlternative);
+    beatAnalysis = b;
+    updateBeatInfo();
+    setStatus ("Beat tempo set to " + juce::String (b->bpm, 1) + " BPM (run Auto Mix again to apply it).");
+}
+
+void VocalMatcherProcessor::clearBeat()
+{
+    beatInfo = BeatInfo();
+    beatAnalysis.reset();
+    pendingBeatBpm = 0;
+    sendChangeMessageAsync();
+}
+
 void VocalMatcherProcessor::clearSource (Source s)
 {
     (s == Source::reference ? refInfo : tgtInfo) = SourceInfo();
@@ -785,11 +867,16 @@ void VocalMatcherProcessor::startAutoMix()
     st.character = autoMixPrefs.character;
     st.effects = autoMixPrefs.effects;
     st.intensity = get (global_intensity);
+    st.balanceDb = autoMixPrefs.balanceDb;
     auto tgt = tgtAudio;
-    setStatus ("Auto Mix...");
-    pool.addJob ([this, current, lk, st, tgt, a = alive]
+    auto beat = beatAnalysis;
+    const juce::String beatName = beat ? beatInfo.name : juce::String();
+    setStatus (beat ? "Auto Mix to the beat..." : "Auto Mix...");
+    pool.addJob ([this, current, lk, st, tgt, beat, beatName, a = alive]
     {
-        auto res = std::make_shared<AutoMixResult> (runAutoMix (*tgt, current, lk, st,
+        AutoMixSettings s2 = st;
+        s2.beat = beat.get();
+        auto res = std::make_shared<AutoMixResult> (runAutoMix (*tgt, current, lk, s2,
             [this, a] (double f, const std::string& l)
             {
                 if (! a->load()) return;
@@ -797,7 +884,7 @@ void VocalMatcherProcessor::startAutoMix()
                 const juce::ScopedLock sl (labelLock);
                 progressLabel = l;
             }, &abortMatch));
-        juce::MessageManager::callAsync ([this, res, current, st, a]
+        juce::MessageManager::callAsync ([this, res, current, st, beatName, a]
         {
             if (! a->load()) return;
             matching.store (false);
@@ -818,7 +905,9 @@ void VocalMatcherProcessor::startAutoMix()
             lastMatch.lufsAfter = (float) res->after.lufs;
             lastMatch.truePeakAfter = (float) res->after.truePeakDb;
             lastMatch.compGrAfter = (float) res->stats.avgCompGrDb;
-            setStatus ("Auto Mix (" + lastMatch.styleName + "): " + juce::String (res->after.lufs, 1) + " LUFS, true peak "
+            lastMatch.lufsTarget = (float) res->lufsTarget;
+            lastMatch.beatName = res->usedBeat ? beatName : juce::String();
+            setStatus ("Auto Mix (" + lastMatch.styleName + (res->usedBeat ? ", to the beat" : "") + "): " + juce::String (res->after.lufs, 1) + " LUFS, true peak "
                        + juce::String (res->after.truePeakDb, 1) + " dBTP at " + juce::String (juce::roundToInt (st.intensity)) + "% intensity. Every change is a normal setting: edit, lock or undo it.");
         });
     });
@@ -858,11 +947,12 @@ void VocalMatcherProcessor::applyBlend (double k)
     {
         if (locks.test ((size_t) id)) continue;
         const ParamDef& d = kParams[id];
-        if (! d.preset && id != global_output) continue;
+        if (! d.preset && id != global_output && id != global_tempo) continue;
         const double a = lastMatch.before[(size_t) id], b = lastMatch.proposed[(size_t) id];
         if (a == b) continue;
         float v;
-        if (d.type == PType::Float || d.type == PType::Int) v = sanitize (id, a + (b - a) * k);
+        if (id == global_tempo) v = (float) (k > 0 ? b : a); // a tempo is not blended
+        else if (d.type == PType::Float || d.type == PType::Int) v = sanitize (id, a + (b - a) * k);
         else v = (float) (k > 0 ? b : a);
         setOne (id, v);
     }
@@ -950,6 +1040,15 @@ void VocalMatcherProcessor::getStateInformation (juce::MemoryBlock& destData)
     s.setProperty ("autoMixStyle", autoMixPrefs.style, nullptr);
     s.setProperty ("autoMixCharacter", autoMixPrefs.character, nullptr);
     s.setProperty ("autoMixEffects", autoMixPrefs.effects, nullptr);
+    s.setProperty ("autoMixBalance", autoMixPrefs.balanceDb, nullptr);
+    if (beatInfo.loaded || pendingBeatBpm > 0)
+    {
+        juce::ValueTree t ("Beat");
+        t.setProperty ("name", beatInfo.name, nullptr);
+        t.setProperty ("path", beatInfo.path, nullptr);
+        t.setProperty ("bpm", beatInfo.loaded ? beatInfo.bpm : pendingBeatBpm, nullptr);
+        s.appendChild (t, nullptr);
+    }
     for (int k = 0; k < 2; ++k)
     {
         const auto& info = k == 0 ? refInfo : tgtInfo;
@@ -979,6 +1078,8 @@ void VocalMatcherProcessor::getStateInformation (juce::MemoryBlock& destData)
             m.setProperty ("lufsAfter", lastMatch.lufsAfter, nullptr);
             m.setProperty ("tpAfter", lastMatch.truePeakAfter, nullptr);
             m.setProperty ("grAfter", lastMatch.compGrAfter, nullptr);
+            m.setProperty ("beat", lastMatch.beatName, nullptr);
+            m.setProperty ("lufsTarget", lastMatch.lufsTarget, nullptr);
         }
         juce::StringArray pb, pa;
         for (int i = 0; i < 6; ++i) { pb.add (juce::String (lastMatch.partsBefore[(size_t) i])); pa.add (juce::String (lastMatch.partsAfter[(size_t) i])); }
@@ -1043,6 +1144,18 @@ void VocalMatcherProcessor::setStateInformation (const void* data, int sizeInByt
     autoMixPrefs.style = juce::jlimit (0, (int) kNumMixStyles - 1, (int) s.getProperty ("autoMixStyle", (int) kStylePop));
     autoMixPrefs.character = juce::jlimit (0.0f, 1.0f, (float) s.getProperty ("autoMixCharacter", 0.5f));
     autoMixPrefs.effects = juce::jlimit (0.0f, 1.0f, (float) s.getProperty ("autoMixEffects", 0.5f));
+    autoMixPrefs.balanceDb = juce::jlimit (-6.0f, 6.0f, (float) s.getProperty ("autoMixBalance", 0.0f));
+    clearBeat();
+    if (auto bt = s.getChildWithName ("Beat"); bt.isValid())
+    {
+        const juce::String path = bt.getProperty ("path").toString();
+        beatInfo.name = bt.getProperty ("name").toString();
+        beatInfo.path = path;
+        const bool ok = juce::File::isAbsolutePath (path) && juce::File (path).existsAsFile();
+        const juce::File f = ok ? juce::File (path) : juce::File();
+        if (ok) { pendingBeatBpm = (float) bt.getProperty ("bpm", 0.0f); loadBeatFile (f); }
+        else beatInfo.error = "Beat file not found: " + beatInfo.path;
+    }
     for (int k = 0; k < 2; ++k)
     {
         auto t = s.getChildWithName (k == 0 ? "Reference" : "Target");
@@ -1075,6 +1188,8 @@ void VocalMatcherProcessor::setStateInformation (const void* data, int sizeInByt
         lastMatch.lufsAfter = (float) m.getProperty ("lufsAfter", 0.0f);
         lastMatch.truePeakAfter = (float) m.getProperty ("tpAfter", 0.0f);
         lastMatch.compGrAfter = (float) m.getProperty ("grAfter", 0.0f);
+        lastMatch.beatName = m.getProperty ("beat").toString();
+        lastMatch.lufsTarget = (float) m.getProperty ("lufsTarget", -18.0f);
         lastMatch.qualityBefore = (int) m.getProperty ("qBefore");
         lastMatch.qualityAfter = (int) m.getProperty ("qAfter");
         lastMatch.keyText = m.getProperty ("key").toString();
