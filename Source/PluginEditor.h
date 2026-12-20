@@ -37,6 +37,7 @@ public:
     void openStudio() override;
     void closeStudio() override;
     bool isStudioOpen() const override { return studioPanel != nullptr; }
+    void showReferencePresetNotes() override;
 
 private:
     class Content : public juce::Component
@@ -52,7 +53,7 @@ private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
     void refreshAll();
     void updatePageVisibility();
-    void saveAs();
+    void saveAs (const juce::String& suggestedName = {});
     void savePreset();
     void deleteCurrentUserPreset();
     void importPreset();
@@ -78,6 +79,7 @@ private:
     vmui::InfoOverlay overlay;
     std::unique_ptr<juce::FileChooser> chooser;
     std::vector<vmui::Refreshable*> refreshables;
+    int refPresetsShown = 0;   // reference-only presets whose notes were already shown
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalMatcherEditor)
 };

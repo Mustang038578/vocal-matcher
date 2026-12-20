@@ -9,7 +9,6 @@ const char* const kQualityMetricNames[6] = { "Tonal balance", "Brightness", "Sib
 
 namespace
 {
-constexpr double kEqLimit = 9.0;
 constexpr double kKeyConfidenceMin = 0.6;
 constexpr double kW[6] = { 0.35, 0.15, 0.15, 0.15, 0.10, 0.10 };
 constexpr double kScale[6] = { 4, 0.35, 5, 4, 6, 4 };
@@ -131,12 +130,29 @@ double bandMean (const Features& f, const std::vector<double>& resid, double lo,
     return c ? s / c : 0;
 }
 
-void refine (ParamSet& p, const Features& ref, const Features& out, const LockSet& locks, int iter)
+/** Shape smoothed over +-oct/2 octaves (power average); oct <= 0 returns it unchanged. */
+std::array<double, 24> smoothedShape (const Features& f, double oct)
 {
+    if (oct <= 0) return f.shapeDb;
+    std::array<double, 24> r {};
+    for (int i = 0; i < 24; ++i)
+    {
+        double s = 0; int c = 0;
+        for (int j = 0; j < 24; ++j)
+            if (std::abs (std::log2 (f.bandFreqs[(size_t) j] / f.bandFreqs[(size_t) i])) <= oct / 2) { s += std::pow (10.0, f.shapeDb[(size_t) j] / 10); ++c; }
+        r[(size_t) i] = 10 * std::log10 (s / std::max (1, c) + 1e-20);
+    }
+    return r;
+}
+
+void refine (ParamSet& p, const Features& ref, const Features& out, const LockSet& locks, int iter, const MatchOptions& opt = {})
+{
+    const double eqLimit = opt.eqLimitDb;
+    const auto refShape = smoothedShape (ref, opt.shapeSmoothOctaves), outShape = smoothedShape (out, opt.shapeSmoothOctaves);
     const double fs = ref.sampleRate;
     const std::vector<double> freqs (ref.bandFreqs.begin(), ref.bandFreqs.end());
     std::vector<double> resid (24);
-    for (int i = 0; i < 24; ++i) resid[(size_t) i] = ref.shapeDb[(size_t) i] - out.shapeDb[(size_t) i];
+    for (int i = 0; i < 24; ++i) resid[(size_t) i] = refShape[(size_t) i] - outShape[(size_t) i];
     std::vector<int> freeIdx;
     for (int i = 0; i < 3; ++i) if (! locks.test ((size_t) kEqGains[i])) freeIdx.push_back (i);
     std::array<double, 3> cur { p[eq_lowGain], p[eq_midGain], p[eq_highGain] };
@@ -144,7 +160,7 @@ void refine (ParamSet& p, const Features& ref, const Features& out, const LockSe
     {
         std::array<double, 3> g = cur;
         for (size_t j = 0; j < freeIdx.size(); ++j)
-            g[(size_t) freeIdx[j]] = clampv (cur[(size_t) freeIdx[j]] + damp * inc[j], -kEqLimit, kEqLimit);
+            g[(size_t) freeIdx[j]] = clampv (cur[(size_t) freeIdx[j]] + damp * inc[j], -eqLimit, eqLimit);
         return g;
     };
     if (! freeIdx.empty())
@@ -153,6 +169,7 @@ void refine (ParamSet& p, const Features& ref, const Features& out, const LockSe
         {
             std::vector<double> mids { 400, 600, 900, 1400, 2000, 2800, 3800, 5000 }, qs { 0.7, 1.2 }, highs { 5000, 7000, 9000, 12000 }, lows { 150, 250 };
             if (locks.test (eq_midFreq)) mids = { p[eq_midFreq] };
+            if (opt.bellQ > 0) qs = { opt.bellQ };
             if (locks.test (eq_midQ)) qs = { p[eq_midQ] };
             if (locks.test (eq_highFreq)) highs = { p[eq_highFreq] };
             if (locks.test (eq_lowFreq)) lows = { p[eq_lowFreq] };
@@ -341,7 +358,7 @@ AudioData renderOffline (const AudioData& input, const ParamSet& params, RenderS
 }
 
 MatchResult runMatch (const AudioData& refBuf, const AudioData& tgtBuf, const ParamSet& current, const LockSet& locks,
-                      double intensity, ProgressFn progress, const std::atomic<bool>* abort, int iterations)
+                      double intensity, ProgressFn progress, const std::atomic<bool>* abort, int iterations, const MatchOptions& options)
 {
     MatchResult res;
     auto prog = [&] (double f, const std::string& l) { if (progress) progress (f, l); };
@@ -378,7 +395,7 @@ MatchResult runMatch (const AudioData& refBuf, const AudioData& tgtBuf, const Pa
     {
         if (aborted()) { res.error = "Cancelled"; return res; }
         prog (0.3 + 0.6 * it / iterations, "Matching (pass " + std::to_string (it + 1) + " of " + std::to_string (iterations) + ")");
-        refine (p, ref, out, locks, it);
+        refine (p, ref, out, locks, it, options);
         out = analyze (renderOffline (tgtCut, p), false);
         const int q = quality (ref, out).score;
         if (q >= bestQ) { bestQ = q; bestP = p; }

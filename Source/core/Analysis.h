@@ -38,6 +38,14 @@ struct Features
     int voicedFrames = 0;
     std::array<double, 12> pcHist {};
     KeyEstimate key;
+    // tuning: share of voiced frames within +-12 cents of a semitone (after removing the overall offset
+    // from A = 440 Hz). Hard pitch correction gives values near 1; natural singing much lower. -1 = not measured.
+    double tunedRatio = -1, tuneOffsetCents = 0;
+    // reverb tail after phrase ends: level 100-300 ms after the voice stops, relative to its last 100 ms (dB,
+    // median over phrase ends followed by >= 400 ms without singing); -200 = fewer than 3 such ends found
+    double phraseTailDb = -200, phraseTailSlopeDbPerS = 0;
+    int phraseEnds = 0;
+    std::array<double, 11> f0Quantiles {};   // f0 at 0, 10, ..., 100 % (Hz); all 0 when no pitch was found
 };
 
 constexpr double kMaxAnalysisSeconds = 60.0;

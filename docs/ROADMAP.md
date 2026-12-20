@@ -160,9 +160,17 @@ processes the audio the host gives it; it never opens audio devices.
 - One active take plays at a time; no punch-in, loop recording, comping, take editing or fades. Mono recording only.
 - The export is not loudness-normalised or limited; set the mixer by ear and watch the clip mark.
 
+## 7b. Preset from a reference alone — what it does and how it is checked
+
+MATCH with only a reference loaded (`Source/core/RefPreset.cpp`). A modelled untreated vocal is synthesised in the reference's measured pitch distribution (f0 deciles) at -20 LUFS and matched to the reference with broad-band settings (1-octave shape smoothing, one Q 0.7 bell, EQ limited to ±6 dB). Then reverb is set from the phrase tails (noise-floor-subtracted level 100–300 ms after phrase ends; mix found by bisection on renders, decay from the slope), hard tuning is detected from the share of frames within 12 cents of a semitone (threshold 72 %), output is re-levelled, and everything is blended with Intensity. Notes explain each decision.
+
+**Checked (synthetic only):** the model sings in the requested range at -20 LUFS; natural singing is not flagged as tuned; hard-tuned model voices are detected; processed vs dry reference of the same singer finds the added treble and reverb; the singer's dry take through the preset lands near the processed reference's loudness and crest; across 4 other dry voices no reverb is invented and the EQ centres on flat (mean within 2.2 dB); locks, intensity 0 and undo work; app self-test runs it through the processor and editor.
+
+**Limits (honest):** voice timbre and EQ cannot be separated from one recording (a single voice can move the EQ up to the ±6 dB limit); hard-tune detection misses some voices (63 % and 39 % on two of our own hard-tuned test vocals); saturation, doubler, chorus, delay, width and pitch shift are not estimated; levels assume about -20 LUFS input; not yet tried on real commercial vocals.
+
 ## 8. Status for a commercial release
 
-**Real and tested:** everything in the chain, Match, Auto Mix, beat analysis and beat-aware Auto Mix, the standalone studio (with synthetic signals), presets, session tools, state, CI builds for macOS / Windows / Linux with pluginval (strictness 10) and auval.
+**Real and tested:** everything in the chain, Match (also from a reference alone, synthetic tests), Auto Mix, beat analysis and beat-aware Auto Mix, the standalone studio (with synthetic signals), presets, session tools, state, CI builds for macOS / Windows / Linux with pluginval (strictness 10) and auval.
 
 **Simulated / approximate (stated in the UI and docs):** artist presets describe traits, not the artists' chains; the key estimates (vocal and beat); the beat tempo estimate; style targets in Auto Mix are conventions; true peak is a 4x interpolation estimate.
 

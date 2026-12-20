@@ -88,6 +88,7 @@ VocalMatcherEditor::VocalMatcherEditor (VocalMatcherProcessor& p)
       header (p, *this), refCard (p, *this, Source::reference), tgtCard (p, *this, Source::target),
       matchBar (p, *this), tabs (p, *this), footer (p)
 {
+    refPresetsShown = p.referencePresetsMade();
     setLookAndFeel (&laf);
     juce::LookAndFeel::setDefaultLookAndFeel (&laf);
     tooltips.setLookAndFeel (&laf);
@@ -150,6 +151,40 @@ void VocalMatcherEditor::timerCallback()
     if (autoPanel != nullptr) autoPanel->refresh();
     if (studioPanel != nullptr) studioPanel->refresh();
     if (proc.isMatching()) matchBar.repaint();
+    if (proc.referencePresetsMade() != refPresetsShown)
+    {
+        refPresetsShown = proc.referencePresetsMade();
+        showReferencePresetNotes();
+    }
+}
+
+void VocalMatcherEditor::showReferencePresetNotes()
+{
+    const auto& m = proc.getLastMatch();
+    if (! m.valid || ! m.referenceOnly) return;
+    juce::String text;
+    for (auto& n : m.notes) text << "- " << n << "\n\n";
+    auto* w = new juce::AlertWindow ("Preset from " + (m.referenceName.isNotEmpty() ? m.referenceName : juce::String ("the reference")),
+                                     "Every setting below is a normal control: edit, lock or undo it (Undo Match).", juce::MessageBoxIconType::NoIcon, this);
+    auto* notes = new juce::TextEditor();
+    notes->setMultiLine (true, true);
+    notes->setReadOnly (true);
+    notes->setScrollbarsShown (true);
+    notes->setCaretVisible (false);
+    notes->setFont (Fonts::ui (12.5f));
+    notes->setText (text.trimEnd(), false);
+    notes->setSize (560, 300);
+    w->addCustomComponent (notes);
+    w->addButton ("Save As...", 1);
+    w->addButton ("Close", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    const juce::String suggested = juce::File::createLegalFileName ((m.referenceName.isNotEmpty() ? juce::File (m.referenceName).getFileNameWithoutExtension() : juce::String ("Reference")) + " (ref)");
+    juce::Component::SafePointer<VocalMatcherEditor> safe (this);
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([safe, w, notes, suggested] (int r)
+    {
+        w->removeCustomComponent (0);
+        delete notes;
+        if (r == 1 && safe != nullptr) safe->saveAs (suggested);
+    }), true);
 }
 
 void VocalMatcherEditor::changeListenerCallback (juce::ChangeBroadcaster*) { refreshAll(); }
@@ -412,10 +447,10 @@ void VocalMatcherEditor::savePreset()
     if (! proc.saveUserPreset (proc.preset.name, err)) showError ("Cannot save preset", err);
 }
 
-void VocalMatcherEditor::saveAs()
+void VocalMatcherEditor::saveAs (const juce::String& suggestedName)
 {
     auto* w = new juce::AlertWindow ("Save preset", "Name for the new user preset:", juce::MessageBoxIconType::NoIcon, this);
-    w->addTextEditor ("name", proc.preset.user ? proc.preset.name : proc.preset.name + " (my version)");
+    w->addTextEditor ("name", suggestedName.isNotEmpty() ? suggestedName : proc.preset.user ? proc.preset.name : proc.preset.name + " (my version)");
     w->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
     w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
     juce::Component::SafePointer<VocalMatcherEditor> safe (this);

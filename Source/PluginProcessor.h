@@ -39,6 +39,9 @@ struct MatchInfo
     float lufsAfter = 0, truePeakAfter = 0, compGrAfter = 0;
     juce::String beatName;              // the beat Auto Mix used (empty = none)
     float lufsTarget = -18;
+    // Match from the reference alone (no YOUR VOCAL): quality fields compare a modelled voice, notes explain each setting
+    bool referenceOnly = false;
+    juce::String referenceName;
 };
 
 /** Display data for the loaded instrumental (beat). Tempo / key are estimates from the audio. */
@@ -186,7 +189,12 @@ public:
     const SourceInfo& getSource (Source s) const { return s == Source::reference ? refInfo : tgtInfo; }
 
     // Match
-    bool canMatch() const { return refAudio != nullptr && tgtAudio != nullptr && ! matching.load(); }
+    /** MATCH needs a reference; without YOUR VOCAL it makes a preset from the reference alone. */
+    bool canMatch() const { return refAudio != nullptr && ! matching.load(); }
+    bool matchIsReferenceOnly() const { return tgtAudio == nullptr; }
+    bool hasBothSources() const { return refAudio != nullptr && tgtAudio != nullptr; }
+    /** Counts finished reference-only Matches (the editor shows their notes and offers Save As once per count). */
+    int referencePresetsMade() const { return refPresetCount; }
     void startMatch();
     void cancelMatch() { abortMatch.store (true); }
     bool isMatching() const { return matching.load(); }
@@ -350,6 +358,7 @@ private:
     juce::String progressLabel;
     juce::CriticalSection labelLock;
     MatchInfo lastMatch;
+    int refPresetCount = 0;
     bool runningAutoMix = false, comparingBefore = false;
     void applyBlend (double k);
 

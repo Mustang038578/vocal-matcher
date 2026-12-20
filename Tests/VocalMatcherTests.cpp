@@ -6,6 +6,7 @@
 //   --modules           saturator oversampling (aliasing), extra EQ bells, noise gate
 //   --automix [FILE [STYLE CHAR FX]]  Auto Mix tests, or the decisions for one file (style 0-5, 0..1, 0..1)
 //   --studio            standalone studio engine: monitoring, recording, latency alignment, playback = export, mixer, RT safety
+//   --refpreset [FILE]  preset from a reference alone (modelled vocal, hard-tune detection), or the result for one file
 //   --beat [FILE]       beat analysis tests (synthetic beats of known tempo / key), or the analysis of one file
 //   --presets           every preset x variant: finite output, peaks under the ceiling
 //   --bench             CPU cost with every module on
@@ -20,6 +21,7 @@
 #include "core/Beat.h"
 #include "core/Studio.h"
 #include "core/Match.h"
+#include "core/RefPreset.h"
 #include "core/Params.h"
 #include <chrono>
 #include <fstream>
@@ -1802,6 +1804,159 @@ static int doMatch (const std::string& refPath, const std::string& inPath, const
     return res.after.score >= res.before.score ? 0 : 1;
 }
 
+//==============================================================================
+// Preset from a reference alone
+static ParamSet knownChain()
+{
+    ParamSet p = defaultParams();
+    p[eq_on] = 1; p[eq_highGain] = 6; p[eq_highFreq] = 9000;
+    p[comp_on] = 1; p[comp_threshold] = -32; p[comp_ratio] = 6; p[comp_attack] = 5;
+    p[reverb_on] = 1; p[reverb_mix] = 25; p[reverb_decay] = 1.8f;
+    p[global_output] = 3;
+    return p;
+}
+
+static std::string f1 (double v) { std::ostringstream o; o.setf (std::ios::fixed); o.precision (1); o << v; return o.str(); }
+
+static void testRefPreset()
+{
+    std::cout << "\n== Preset from a reference alone ==\n";
+    const double fs = 48000;
+    // the modelled untreated vocal
+    const AudioData m = makeNeutralVocal (fs, 130, 330, 24.0, 1);
+    const Features mf = analyze (m, true);
+    check (mf.valid && mf.hasPitch && mf.medianHz > 130 * 0.95 && mf.medianHz < 330 * 1.05,
+           "modelled vocal sings in the requested range (median " + f1 (mf.medianHz) + " Hz, 5-95% " + f1 (mf.lowHz) + "-" + f1 (mf.highHz) + ")");
+    check (std::abs (mf.lufs + 20) < 0.5 && mf.peakDb < -2, "modelled vocal at -20 LUFS (" + f1 (mf.lufs) + "), peak " + f1 (mf.peakDb) + " dBFS");
+    std::cout << "  info  modelled vocal: crest " << f1 (mf.crestDb) << " dB, dynamics " << f1 (mf.dynamicsDb) << " dB, centroid " << f1 (mf.centroidHz)
+              << " Hz, sibilance peak " << f1 (mf.sibilancePeakDb) << " dB, rt60 " << f1 (mf.rt60Estimate) << " s, voiced " << f1 (100 * mf.voicedRatio) << "%\n";
+    const AudioData mHigh = makeNeutralVocal (fs, 230, 560, 12.0, 3);
+    const Features mh = analyze (mHigh, true);
+    check (mh.valid && mh.medianHz > 230 * 0.95 && mh.medianHz < 560 * 1.05, "higher (female-range) model in range (median " + f1 (mh.medianHz) + " Hz)");
+    check (mf.tunedRatio >= 0 && mf.tunedRatio < 0.65 && mh.tunedRatio < 0.65,
+           "natural singing model is not seen as hard-tuned (" + f1 (100 * mf.tunedRatio) + "%, " + f1 (100 * mh.tunedRatio) + "% within 12 cents)");
+
+    // hard-tune detection on three model voices (our Auto-Tune at 0 ms), and on the two bundled synthetic vocals (info: known misses)
+    ParamSet hard = defaultParams();
+    hard[autotune_on] = 1; hard[autotune_amount] = 100; hard[autotune_retune] = 0; hard[autotune_humanize] = 0; hard[autotune_scale] = 2;
+    ParamSet soft = hard;
+    soft[autotune_retune] = 25; soft[autotune_humanize] = 20;
+    for (uint32_t seed : { 7u, 11u, 13u })
+    {
+        const AudioData v = makeNeutralVocal (fs, 100 + seed * 8, 260 + seed * 15, 20.0, seed);
+        const double nat = analyze (v, true).tunedRatio, hd = analyze (renderOffline (v, hard), true).tunedRatio, sf = analyze (renderOffline (v, soft), true).tunedRatio;
+        check (hd >= kHardTuneRatio && nat < kHardTuneRatio && sf < kHardTuneRatio,
+               "voice " + std::to_string (seed) + ": hard-tuned " + f1 (100 * hd) + "% >= " + f1 (100 * kHardTuneRatio) + "%, natural " + f1 (100 * nat) + "%, 25 ms " + f1 (100 * sf) + "% below");
+    }
+    AudioData myVocal;
+    const bool haveMy = loadAudio (juce::File::getCurrentWorkingDirectory().getChildFile ("test-audio/my_vocal.flac"), myVocal);
+    check (haveMy, "test-audio/my_vocal.flac loaded (run from the repository root)");
+    if (! haveMy) return;
+    for (const char* name : { "test-audio/my_vocal.flac", "test-audio/reference.flac" })
+    {
+        AudioData a;
+        if (! loadAudio (juce::File::getCurrentWorkingDirectory().getChildFile (name), a)) continue;
+        std::cout << "  info  " << name << " (synthetic): natural " << f1 (100 * analyze (a, true).tunedRatio) << "%, hard-tuned "
+                  << f1 (100 * analyze (renderOffline (a, hard), true).tunedRatio) << "% (a miss when below the threshold)\n";
+    }
+
+    const ParamSet start = defaultParams();
+    const LockSet none {};
+    const std::vector<double> fr { 1000, 10000 };
+    // processed vs dry reference of the same singer: the difference must be the processing that was added,
+    // whatever the singer's own voice (a model-family voice, and the bundled synthetic vocal from another generator)
+    const std::pair<std::string, AudioData> singers[] = { { "model voice 7", makeNeutralVocal (fs, 110, 280, 20.0, 7) }, { "my_vocal.flac", myVocal } };
+    for (const auto& [name, singer] : singers)
+    {
+        const AudioData proc = renderOffline (singer, knownChain());
+        const auto rp = runReferencePreset (proc, start, none, 100);
+        const auto rd = runReferencePreset (singer, start, none, 100);
+        check (rp.match.ok && rd.match.ok, name + ": presets made from the processed and the dry reference");
+        if (! (rp.match.ok && rd.match.ok)) continue;
+        const auto& p = rp.match.params;
+        const auto& q = rd.match.params;
+        auto desc = [] (const ParamSet& x)
+        {
+            return "eq " + f1 (x[eq_lowGain]) + " / " + f1 (x[eq_midGain]) + "@" + f1 (x[eq_midFreq]) + " / " + f1 (x[eq_highGain]) + " dB, comp "
+                   + (x[comp_on] > 0.5f ? "thr " + f1 (x[comp_threshold]) + " ratio " + f1 (x[comp_ratio]) : std::string ("off")) + ", reverb "
+                   + (x[reverb_on] > 0.5f ? f1 (x[reverb_mix]) + "%" : std::string ("off")) + ", out " + f1 (x[global_output]);
+        };
+        std::cout << "  info  " << name << " processed -> " << desc (p) << "\n  info  " << name << " dry       -> " << desc (q) << "\n";
+        const auto cp = eqCurveDb (p, fs, fr), cd = eqCurveDb (q, fs, fr);
+        const double tilt = (cp[1] - cp[0]) - (cd[1] - cd[0]);
+        check (tilt > 2.0 && tilt < 10.0, name + ": treble added by the processing found (10 kHz vs 1 kHz: " + f1 (tilt) + " dB more; +6 dB shelf was added)");
+        const double revP = p[reverb_on] > 0.5f ? p[reverb_mix] : 0.0, revD = q[reverb_on] > 0.5f ? q[reverb_mix] : 0.0;
+        check (revP > revD + 4, name + ": added reverb found (" + f1 (revP) + "% vs " + f1 (revD) + "% for the dry reference; 25%, 1.8 s was added, decay found "
+               + f1 (p[reverb_decay]) + " s)");
+        // the preset expects a vocal at about -20 LUFS (like the model): bring the singer's take there first
+        AudioData take = singer;
+        {
+            std::vector<const float*> ch;
+            for (auto& c : take.channels) ch.push_back (c.data());
+            const double g = std::pow (10.0, (-20.0 - integratedLufs (ch, take.length(), take.sampleRate)) / 20);
+            for (auto& c : take.channels) for (auto& v : c) v = (float) (v * g);
+        }
+        const Features rf = analyze (proc, false), out = analyze (renderOffline (take, p), false);
+        check (std::abs (out.lufs - rf.lufs) < 2.0 && std::abs (out.crestDb - rf.crestDb) < 3.0,
+               name + ": the singer's dry take through the preset: " + f1 (out.lufs) + " LUFS / crest " + f1 (out.crestDb) + " dB vs reference "
+               + f1 (rf.lufs) + " / " + f1 (rf.crestDb));
+        check (! rp.hardTuneDetected && p[autotune_on] < 0.5f, name + ": no Auto-Tune added (untuned reference)");
+        if (name != "model voice 7")
+            for (auto& line : rd.notes) if (line.rfind ("EQ:", 0) == 0) std::cout << "  note  " << line << "\n";
+    }
+    // dry references from several different voices: one voice's own tone can pull the EQ several dB (that is the
+    // honest limit, reported), but across voices the EQ must centre on flat and no reverb may be invented
+    {
+        const std::vector<double> fq { 200, 1000, 3000, 10000 };
+        std::vector<double> mean (fq.size(), 0.0);
+        double worst = 0;
+        bool noRev = true;
+        const int voices[] = { 4, 5, 6, 8 };
+        for (int vs : voices)
+        {
+            const auto r = runReferencePreset (makeNeutralVocal (fs, 110, 280, 20.0, vs), start, none, 100);
+            if (! r.match.ok) { noRev = false; continue; }
+            const auto c = eqCurveDb (r.match.params, fs, fq);
+            for (size_t i = 0; i < fq.size(); ++i) { mean[i] += c[i] / 4; worst = std::max (worst, std::abs (c[i])); }
+            if (r.match.params[reverb_on] > 0.5f) noRev = false;
+        }
+        double mx = 0;
+        for (double m : mean) mx = std::max (mx, std::abs (m));
+        check (noRev, "dry references of 4 other voices: no reverb invented");
+        check (mx <= 3.0, "dry references of 4 other voices: EQ centres on flat (mean curve within " + f1 (mx) + " dB at 200 / 1k / 3k / 10k Hz)");
+        std::cout << "  info  largest EQ move for a single dry voice: " << f1 (worst) << " dB (the voice's own tone, limited to 6 dB per band)\n";
+    }
+    // hard-tuned reference -> Auto-Tune on, 0 ms
+    {
+        const AudioData tuned = renderOffline (makeNeutralVocal (fs, 110, 280, 20.0, 7), hard);
+        const auto r = runReferencePreset (tuned, start, none, 100);
+        const auto& p = r.match.params;
+        check (r.match.ok && r.hardTuneDetected && p[autotune_on] > 0.5f && p[autotune_retune] < 0.5f && p[autotune_amount] > 99,
+               "hard-tuned reference: Auto-Tune on, 100%, 0 ms (scale " + std::string (kParams[autotune_scale].choices[(int) p[autotune_scale]]) + ")");
+        LockSet lk {};
+        lk.set ((size_t) autotune_on); lk.set ((size_t) autotune_amount); lk.set ((size_t) autotune_retune);
+        const auto r2 = runReferencePreset (tuned, start, lk, 100);
+        check (r2.match.ok && r2.match.params[autotune_on] == start[autotune_on], "locked Auto-Tune is left alone");
+        const auto r0 = runReferencePreset (tuned, start, none, 0);
+        bool same = r0.match.ok;
+        for (int i = 0; i < kNumParams && same; ++i) if (r0.match.params[(size_t) i] != start[(size_t) i] && i != autotune_key && i != autotune_scale) same = false;
+        check (same, "intensity 0 changes nothing");
+        for (auto& line : r.notes) std::cout << "  note  " << line << "\n";
+    }
+}
+
+static void refPresetReport (const std::string& path)
+{
+    AudioData a;
+    if (! loadAudio (juce::File::getCurrentWorkingDirectory().getChildFile (path), a)) { std::cout << "cannot read " << path << "\n"; return; }
+    const auto r = runReferencePreset (a, defaultParams(), LockSet {}, 100);
+    if (! r.match.ok) { std::cout << "failed: " << r.match.error << "\n"; return; }
+    for (auto& n : r.notes) std::cout << "- " << n << "\n";
+    const ParamSet d = defaultParams();
+    for (int i = 0; i < kNumParams; ++i)
+        if (r.match.params[(size_t) i] != d[(size_t) i]) std::cout << "  " << kParams[i].id << " = " << r.match.params[(size_t) i] << "\n";
+}
+
 int main (int argc, char** argv)
 {
     std::vector<std::string> a (argv + 1, argv + argc);
@@ -1816,12 +1971,13 @@ int main (int argc, char** argv)
     if (a[0] == "--modules") testModules();
     if (a[0] == "--automix") { if (a.size() > 1 && a[1] != "-") { autoMixReport (a[1], a.size() > 2 ? std::stoi (a[2]) : 1, a.size() > 3 ? std::stod (a[3]) : 0.5, a.size() > 4 ? std::stod (a[4]) : 0.5); return 0; } testAutoMix (""); testAutoMixBeat(); }
     if (a[0] == "--studio") testStudio();
+    if (a[0] == "--refpreset") { if (a.size() > 1) { refPresetReport (a[1]); return 0; } testRefPreset(); }
     if (a[0] == "--beat") { if (a.size() > 1) { beatReport (a[1]); return 0; } testBeat(); }
     if (a[0] == "--vocal" && a.size() > 1) testRealVocal (a[1]);
     if (a[0] == "--pitchreport") { pitchReport (a.size() > 1 ? a[1] : ""); return 0; }
     if (a[0] == "--all" && a.size() > 1)
     {
-        testParity (a[1]); testPitch(); testRealtime(); testStress(); testModules(); testPresets(); bench(); testBeat(); testStudio();
+        testParity (a[1]); testPitch(); testRealtime(); testStress(); testModules(); testPresets(); bench(); testBeat(); testStudio(); testRefPreset();
         if (a.size() > 2) testRealVocal (a[2]);
         testAutoMix (a.size() > 2 ? a[2] : "");
         testAutoMixBeat();

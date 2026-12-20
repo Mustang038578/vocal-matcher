@@ -284,6 +284,42 @@ Features analyze (const AudioData& input, bool withPitch)
             if (a > b && a - b > 3) decays.push_back ((a - b) / (4 * 0.05));
         }
     }
+    {
+        // phrase tails on 10 ms frames
+        const size_t h = (size_t) std::max (1L, std::lround (0.01 * fs));
+        std::vector<double> L;
+        for (size_t st = 0; st + h <= n; st += h)
+        {
+            double e = 0;
+            for (size_t i = st; i < st + h; ++i) e += (double) x[i] * x[i];
+            L.push_back (10 * std::log10 (e / (double) h + 1e-20));
+        }
+        auto pmean = [&] (size_t a, size_t b) { double e = 0; for (size_t k = a; k < b; ++k) e += std::pow (10.0, L[k] / 10); return 10 * std::log10 (e / (double) (b - a) + 1e-20); };
+        const double maxL = L.empty() ? -200 : *std::max_element (L.begin(), L.end());
+        // background noise is subtracted (power) so a dry voice's tail is not just its noise floor
+        const double floorP = L.empty() ? 0 : std::pow (10.0, percentile (L, 0.05) / 10);
+        auto excess = [&] (size_t a, size_t b, double ref) {
+            double e = 0;
+            for (size_t k = a; k < b; ++k) e += std::pow (10.0, L[k] / 10);
+            e = e / (double) (b - a) - floorP;
+            return 10 * std::log10 (std::max (e, std::pow (10.0, (ref - 80) / 10)));
+        };
+        std::vector<double> tails, slopes;
+        for (size_t j = 10; j + 41 < L.size(); ++j)
+        {
+            const double lv = pmean (j - 10, j + 1);
+            if (lv < maxL - 25 || L[j] < lv - 6) continue;
+            bool end = true;
+            for (size_t k = j + 3; k <= j + 40 && end; ++k) if (L[k] > lv - 6) end = false;
+            if (! end) continue;
+            const double t1 = excess (j + 10, j + 20, lv), t2 = excess (j + 20, j + 30, lv);
+            tails.push_back (excess (j + 10, j + 30, lv) - lv);
+            slopes.push_back ((t1 - t2) / 0.1);
+            j += 40;
+        }
+        F.phraseEnds = (int) tails.size();
+        if (tails.size() >= 3) { F.phraseTailDb = percentile (tails, 0.5); F.phraseTailSlopeDbPerS = percentile (slopes, 0.5); }
+    }
     const double decayRate = decays.empty() ? 0 : percentile (decays, 0.5);
     F.rt60Estimate = decayRate > 0 ? std::min (8.0, 60 / decayRate) : -1;
     F.ambienceSamples = (int) decays.size();
@@ -316,7 +352,34 @@ Features analyze (const AudioData& input, bool withPitch)
         F.key = estimateKey (F.pcHist);
         F.voicedFrames = (int) f0s.size();
         F.voicedRatio = (double) f0s.size() / std::max (1, trackLen);
-        if (! f0s.empty()) { F.medianHz = percentile (f0s, 0.5); F.lowHz = percentile (f0s, 0.05); F.highHz = percentile (f0s, 0.95); }
+        if (! f0s.empty())
+        {
+            F.medianHz = percentile (f0s, 0.5); F.lowHz = percentile (f0s, 0.05); F.highHz = percentile (f0s, 0.95);
+            for (int q = 0; q <= 10; ++q) F.f0Quantiles[(size_t) q] = percentile (f0s, q / 10.0);
+        }
+        if (f0s.size() >= 100)
+        {
+            // deviation from the nearest semitone, cents; overall offset = circular mean
+            double sx = 0, sy = 0;
+            std::vector<double> dev (f0s.size());
+            for (size_t i = 0; i < f0s.size(); ++i)
+            {
+                const double c = 1200 * std::log2 (f0s[i] / 440.0);
+                dev[i] = c - 100 * std::round (c / 100);
+                sx += std::cos (2 * kPi * dev[i] / 100);
+                sy += std::sin (2 * kPi * dev[i] / 100);
+            }
+            const double off = 100 * std::atan2 (sy, sx) / (2 * kPi);
+            int in = 0;
+            for (double d : dev)
+            {
+                double e = d - off;
+                e -= 100 * std::round (e / 100);
+                if (std::abs (e) <= 12) ++in;
+            }
+            F.tuneOffsetCents = off;
+            F.tunedRatio = (double) in / (double) dev.size();
+        }
         if (f0s.size() < 100) { F.key.confidence = std::min (F.key.confidence, 0.3); F.key.reliable = false; }
     }
     F.valid = frames > 0 && std::isfinite (rmsDb);

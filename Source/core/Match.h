@@ -52,7 +52,15 @@ struct MatchResult
 
 using ProgressFn = std::function<void (double fraction, const std::string& label)>;
 
+/** Options for special uses of Match (defaults = normal Match). */
+struct MatchOptions
+{
+    double shapeSmoothOctaves = 0;   // compare spectra smoothed over this width (0 = the 24-band shape as measured)
+    double eqLimitDb = 9;            // limit for the three EQ gains (normal Match: 9 dB)
+    double bellQ = 0;                // > 0: only this bell Q is tried (normal Match tries 0.7 and 1.2)
+};
+
 MatchResult runMatch (const AudioData& ref, const AudioData& tgt, const ParamSet& current, const LockSet& locks,
                       double intensity, ProgressFn progress = {}, const std::atomic<bool>* abort = nullptr,
-                      int iterations = 4);
+                      int iterations = 4, const MatchOptions& options = {});
 } // namespace vm

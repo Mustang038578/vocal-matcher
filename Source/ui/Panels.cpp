@@ -1015,6 +1015,11 @@ MatchBar::MatchBar (VocalMatcherProcessor& p, EditorHost& h) : proc (p), host (h
 
 void MatchBar::mouseDown (const juce::MouseEvent& e)
 {
+    if (e.eventComponent == this && qualityArea.contains (e.position) && proc.getLastMatch().valid && proc.getLastMatch().referenceOnly)
+    {
+        host.showReferencePresetNotes();
+        return;
+    }
     for (int s = 0; s < 4; ++s)
         if (e.eventComponent == &slots[s] && e.mods.isPopupMenu())
         {
@@ -1041,7 +1046,7 @@ void MatchBar::refresh()
     const auto& m = proc.getLastMatch();
     juce::String sig;
     sig << (int) proc.canMatch() << (int) proc.canAutoMix() << (int) proc.isMatching() << (proc.isMatching() ? juce::String (proc.matchProgress(), 2) + proc.matchLabel() : juce::String())
-        << (int) m.valid << (int) m.autoMix << m.qualityAfter << m.qualityBefore << m.lufsAfter << proc.getActiveSlot();
+        << (int) m.valid << (int) m.autoMix << (int) m.referenceOnly << (int) proc.matchIsReferenceOnly() << m.qualityAfter << m.qualityBefore << m.lufsAfter << proc.getActiveSlot();
     for (int s = 0; s < 4; ++s) sig << (int) proc.slotUsed (s);
     if (sig == lastSig) return;
     lastSig = sig;
@@ -1055,8 +1060,10 @@ void MatchBar::refresh()
     juce::String tip = "Analyse both vocals and set every unlocked module so your vocal moves toward the reference.";
     if (! proc.isMatching())
     {
-        if (! ref.hasAudio) tip = "Load a reference vocal first.";
-        else if (! tgt.hasAudio) tip = "Load your vocal (or Learn it from playback) first.";
+        if (! ref.hasAudio) tip = "Load a reference vocal first (your own vocal is optional).";
+        else if (! tgt.hasAudio)
+            tip = "Make a preset from the reference alone: EQ (broad tone), de-esser, compressor, reverb, level, key and hard Auto-Tune are estimated from it, "
+                  "with a modelled untreated voice standing in for yours. Estimates - load your vocal too for a real match. Then save it with Presets > Save As.";
     }
     match.setTooltip (tip);
     for (int s = 0; s < 4; ++s)
@@ -1101,9 +1108,25 @@ void MatchBar::paint (juce::Graphics& g)
     // quality
     auto q = qualityArea.reduced (2.0f, 16.0f);
     const auto& m = proc.getLastMatch();
-    drawMicroLabel (g, m.valid && m.autoMix ? "Auto Mix Result" : "Match Quality", q.removeFromTop (14.0f), col::text2);
+    drawMicroLabel (g, m.valid && m.autoMix ? "Auto Mix Result" : m.valid && m.referenceOnly ? "Preset From Reference" : "Match Quality", q.removeFromTop (14.0f), col::text2);
     auto line = q.removeFromTop (34.0f);
-    if (m.valid && m.autoMix)
+    if (m.valid && m.referenceOnly)
+    {
+        g.setColour (col::text);
+        g.setFont (Fonts::mono (26.0f, true));
+        const juce::String big = "EST.";
+        g.drawText (big, line, juce::Justification::centredLeft, false);
+        const float bw = juce::GlyphArrangement::getStringWidth (Fonts::mono (26.0f, true), big);
+        g.setColour (col::text3);
+        g.setFont (Fonts::ui (11.5f));
+        g.drawText (proc.isComparingBefore() ? juce::String ("showing BEFORE") : "no vocal of yours  at " + juce::String (juce::roundToInt (m.intensityAtMatch)) + "%",
+                    line.withTrimmedLeft (bw + 8.0f), juce::Justification::centredLeft, false);
+        g.setFont (Fonts::ui (11.0f));
+        g.drawFittedText ("From " + (m.referenceName.isNotEmpty() ? m.referenceName : juce::String ("the reference")) + " alone  ·  click here for the "
+                              + juce::String (m.notes.size()) + " notes and Save As",
+                          q.withHeight (30.0f).toNearestInt(), juce::Justification::topLeft, 2);
+    }
+    else if (m.valid && m.autoMix)
     {
         g.setColour (col::text);
         g.setFont (Fonts::mono (26.0f, true));
@@ -1154,7 +1177,7 @@ void MatchBar::paint (juce::Graphics& g)
         g.setFont (Fonts::mono (26.0f, true));
         g.drawText ("--", line, juce::Justification::centredLeft, false);
         g.setFont (Fonts::ui (11.5f));
-        g.drawFittedText ("MATCH copies a reference vocal's sound. AUTO MIX mixes your vocal on its own.",
+        g.drawFittedText ("MATCH copies a reference vocal's sound (your vocal is optional). AUTO MIX mixes your vocal on its own.",
                           q.withHeight (30.0f).toNearestInt(), juce::Justification::topLeft, 2);
     }
 

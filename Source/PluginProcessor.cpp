@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include "core/RefPreset.h"
 #include "PluginEditor.h"
 #include <map>
 
@@ -649,8 +650,10 @@ void VocalMatcherProcessor::analyseInBackground (Source s, std::shared_ptr<Audio
                 info.keyText = juce::String (kParams[autotune_key].choices[f.key.key]) + (f.key.scale ? " minor" : " major")
                                + " (estimate, " + juce::String (juce::roundToInt (f.key.confidence * 100)) + "% confidence)";
             (s == Source::reference ? refAudio : tgtAudio) = audio;
-            setStatus (canMatch() ? "Ready - press MATCH." : "Analysed " + name + ".");
-            if (autoTestMatch && canMatch()) { autoTestMatch = false; startMatch(); }
+            setStatus (hasBothSources() ? "Ready - press MATCH."
+                       : refAudio != nullptr && s == Source::reference ? "Reference ready - press MATCH to make a preset from it alone, or load your vocal to match it to your voice."
+                       : "Analysed " + name + ".");
+            if (autoTestMatch && hasBothSources() && canMatch()) { autoTestMatch = false; startMatch(); }
         });
     });
 }
@@ -843,23 +846,28 @@ void VocalMatcherProcessor::startMatch()
     const LockSet lk = locks;
     const double intensity = get (global_intensity);
     auto ref = refAudio, tgt = tgtAudio;
-    setStatus ("Matching...");
-    pool.addJob ([this, current, lk, intensity, ref, tgt, a = alive]
+    const juce::String refName = refInfo.name;
+    setStatus (tgt != nullptr ? "Matching..." : "Making a preset from the reference...");
+    pool.addJob ([this, current, lk, intensity, ref, tgt, refName, a = alive]
     {
-        auto res = std::make_shared<MatchResult> (runMatch (*ref, *tgt, current, lk, intensity,
-            [this, a] (double f, const std::string& l)
-            {
-                if (! a->load()) return;
-                progress.store ((float) f);
-                const juce::ScopedLock sl (labelLock);
-                progressLabel = l;
-            }, &abortMatch));
-        juce::MessageManager::callAsync ([this, res, current, intensity, a]
+        auto onProgress = [this, a] (double f, const std::string& l)
+        {
+            if (! a->load()) return;
+            progress.store ((float) f);
+            const juce::ScopedLock sl (labelLock);
+            progressLabel = l;
+        };
+        auto rp = std::make_shared<RefPresetResult>();
+        if (tgt != nullptr) rp->match = runMatch (*ref, *tgt, current, lk, intensity, onProgress, &abortMatch);
+        else *rp = runReferencePreset (*ref, current, lk, intensity, onProgress, &abortMatch);
+        const bool refOnly = tgt == nullptr;
+        juce::MessageManager::callAsync ([this, rp, refOnly, refName, current, intensity, a]
         {
             if (! a->load()) return;
             matching.store (false);
+            const MatchResult* res = &rp->match;
             if (! res->ok) { setStatus (res->error == "Cancelled" ? "Match cancelled." : "Match failed: " + juce::String (res->error)); return; }
-            beginEdit ("Match");
+            beginEdit (refOnly ? "Preset from reference" : "Match");
             for (int i = 0; i < kNumParams; ++i)
                 if (res->params[(size_t) i] != current[(size_t) i] && ! locks.test ((size_t) i)) setOne (i, res->params[(size_t) i]);
             endEdit();
@@ -874,9 +882,19 @@ void VocalMatcherProcessor::startMatch()
             lastMatch.keyApplied = res->keyApplied;
             lastMatch.intensityAtMatch = (float) intensity;
             lastMatch.keyText = res->keyApplied ? juce::String (kParams[autotune_key].choices[res->keyEstimate.key]) + (res->keyEstimate.scale ? " minor" : " major") : juce::String();
-            setStatus ("Matched: quality " + juce::String (res->before.score) + "% -> " + juce::String (res->after.score) + "% at "
-                       + juce::String (juce::roundToInt (intensity)) + "% intensity"
-                       + (res->keyApplied ? ", key set to " + lastMatch.keyText + " (estimate)" : juce::String()));
+            if (refOnly)
+            {
+                lastMatch.referenceOnly = true;
+                lastMatch.referenceName = refName;
+                for (auto& n : rp->notes) lastMatch.notes.add (n);
+                ++refPresetCount;
+                setStatus ("Preset estimated from the reference alone" + juce::String (rp->hardTuneDetected ? " (hard Auto-Tune detected)" : "")
+                           + ". Click the result for the notes and Save As.");
+            }
+            else
+                setStatus ("Matched: quality " + juce::String (res->before.score) + "% -> " + juce::String (res->after.score) + "% at "
+                           + juce::String (juce::roundToInt (intensity)) + "% intensity"
+                           + (res->keyApplied ? ", key set to " + lastMatch.keyText + " (estimate)" : juce::String()));
         });
     });
 }
@@ -1100,6 +1118,12 @@ void VocalMatcherProcessor::getStateInformation (juce::MemoryBlock& destData)
         m.setProperty ("qAfter", lastMatch.qualityAfter, nullptr);
         m.setProperty ("key", lastMatch.keyText, nullptr);
         m.setProperty ("intensity", lastMatch.intensityAtMatch, nullptr);
+        if (lastMatch.referenceOnly)
+        {
+            m.setProperty ("referenceOnly", true, nullptr);
+            m.setProperty ("refName", lastMatch.referenceName, nullptr);
+            m.setProperty ("notes", lastMatch.notes.joinIntoString ("\n"), nullptr);
+        }
         if (lastMatch.autoMix)
         {
             m.setProperty ("autoMix", true, nullptr);
@@ -1213,6 +1237,8 @@ void VocalMatcherProcessor::setStateInformation (const void* data, int sizeInByt
     if (m.isValid())
     {
         lastMatch.autoMix = (bool) m.getProperty ("autoMix", false);
+        lastMatch.referenceOnly = (bool) m.getProperty ("referenceOnly", false);
+        lastMatch.referenceName = m.getProperty ("refName").toString();
         lastMatch.styleName = m.getProperty ("style").toString();
         lastMatch.notes.addLines (m.getProperty ("notes").toString());
         lastMatch.notes.removeEmptyStrings();

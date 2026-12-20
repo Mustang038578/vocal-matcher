@@ -98,6 +98,7 @@ private:
     using Step = std::function<bool()>;   // returns true when the step is finished
     std::vector<std::pair<juce::String, Step>> steps;
     size_t cur = 0;
+    int waited = 0, refMadeBefore = 0;
     int ticks = 0;
 
     void timerCallback() override
@@ -443,7 +444,7 @@ private:
             proc->loadSourceFile (Src::target, mine);
             return true;
         });
-        add ("wait sources", [this] { return proc->canMatch(); });
+        add ("wait sources", [this] { return proc->hasBothSources() && proc->canMatch(); });
         add ("start match", [this]
         {
             auto& p = *proc;
@@ -497,6 +498,52 @@ private:
             p.setModuleLocked ("eq", false);
             return true;
         });
+        // MATCH with only a reference: a preset estimated from the reference alone
+        add ("reference only", [this]
+        {
+            auto& p = *proc;
+            p.loadFactoryPreset (0, 1);
+            p.clearSource (Src::target);
+            check (p.canMatch() && p.matchIsReferenceOnly(), "MATCH available with only a reference loaded");
+            edit (p, global_intensity, 100.0f);
+            before = p.getParams();
+            refMadeBefore = p.referencePresetsMade();
+            waited = 0;
+            editor.reset (dynamic_cast<VocalMatcherEditor*> (p.createEditorAndMakeActive()));
+            p.startMatch();
+            check (p.isMatching(), "reference-only preset started in the background");
+            return true;
+        });
+        add ("wait reference only", [this] { return ! proc->isMatching(); });
+        add ("w", [this] { return ++waited > 10; });
+        add ("check reference only", [this]
+        {
+            auto& p = *proc;
+            const auto& m = p.getLastMatch();
+            check (m.valid && m.referenceOnly && ! m.autoMix && m.notes.size() >= 5, "reference-only result with " + juce::String (m.notes.size()) + " notes");
+            check (p.referencePresetsMade() == refMadeBefore + 1, "counted once");
+            check (p.canUndo() && p.undoName() == "Preset from reference", "one undo step (" + p.undoName() + ")");
+            int changed = 0;
+            for (int i = 0; i < kNumParams; ++i) if (! near (i, p.get (i), before[(size_t) i])) ++changed;
+            check (changed >= 3, juce::String (changed) + " parameters set from the reference alone");
+            bool untouched = true;
+            for (int id : { sat_on, double_on, chorus_on, delay_on, shifter_on })
+                if (! near (id, p.get (id), before[(size_t) id])) untouched = false;
+            check (untouched, "saturation / doubler / chorus / delay / pitch shift not touched");
+            auto* mm = juce::ModalComponentManager::getInstance();
+            const bool dialog = mm->getNumModalComponents() > 0 && dynamic_cast<juce::AlertWindow*> (mm->getModalComponent (0)) != nullptr;
+            check (dialog, "editor shows the notes with Save As");
+            mm->cancelAllModalComponents();
+            p.undo();
+            bool back = true;
+            for (int i = 0; i < kNumParams; ++i) if (! near (i, p.get (i), before[(size_t) i])) back = false;
+            check (back, "undo restores the settings from before");
+            p.loadSourceFile (Src::target, mine);
+            waited = 0;
+            return true;
+        });
+        add ("close editor", [this] { if (++waited < 5) return false; editor.reset(); return true; });
+        add ("wait target", [this] { return proc->hasBothSources(); });
         add ("start auto mix", [this]
         {
             auto& p = *proc;
@@ -851,13 +898,37 @@ private:
         add ("small", [this] { shot ("08-size-75"); editor->setSize (VocalMatcherEditor::baseWidth, VocalMatcherEditor::baseHeight); return true; });
         if (ref == juce::File()) return;
         add ("load", [this] { proc->loadSourceFile (Src::reference, ref); proc->loadSourceFile (Src::target, mine); return true; });
-        add ("wait", [this] { return proc->canMatch(); });
+        add ("wait", [this] { return proc->hasBothSources() && proc->canMatch(); });
         add ("w", wait (3));
         add ("loaded", [this] { shot ("09-loaded"); proc->setOne (global_intensity, 100.0f); proc->startMatch(); return true; });
         add ("mid", [this] { if (proc->matchProgress() > 0.3f || ! proc->isMatching()) { shot ("10-matching"); return true; } return false; });
         add ("wait", [this] { return ! proc->isMatching(); });
         add ("w", wait (3));
-        add ("matched", [this] { shot ("11-matched"); std::printf ("status: %s\n", proc->getStatus().toRawUTF8()); beatFile = writeTestBeat(); proc->loadBeatFile (beatFile); return true; });
+        add ("matched", [this] { shot ("11-matched"); std::printf ("status: %s\n", proc->getStatus().toRawUTF8()); proc->clearSource (Src::target); proc->startMatch(); return true; });
+        add ("wait", [this] { return ! proc->isMatching(); });
+        add ("w", wait (8));
+        add ("refonly", [this]
+        {
+            auto* mm = juce::ModalComponentManager::getInstance();
+            auto* alert = mm->getNumModalComponents() > 0 ? dynamic_cast<juce::AlertWindow*> (mm->getModalComponent (0)) : nullptr;
+            check (alert != nullptr, "reference-only notes dialog open");
+            if (alert != nullptr)
+            {
+                auto img = alert->createComponentSnapshot (alert->getLocalBounds(), true, 2.0f);
+                auto f = outDir.getChildFile ("11c-refonly-notes.png");
+                f.deleteFile();
+                juce::FileOutputStream os (f);
+                juce::PNGImageFormat png;
+                check (os.openedOk() && png.writeImageToStream (img, os), "wrote " + f.getFileName());
+            }
+            mm->cancelAllModalComponents();
+            shot ("11b-refonly");
+            std::printf ("status: %s\n", proc->getStatus().toRawUTF8());
+            proc->loadSourceFile (Src::target, mine);
+            return true;
+        });
+        add ("wait", [this] { return proc->hasBothSources(); });
+        add ("beatload", [this] { beatFile = writeTestBeat(); proc->loadBeatFile (beatFile); return true; });
         add ("wait", [this] { return ! proc->getBeat().analysing; });
         add ("beat", [this] { proc->startAutoMix(); editor->openAutoMixPanel(); return true; });
         add ("wait", [this] { return ! proc->isMatching(); });

@@ -31,6 +31,14 @@ A complete vocal chain as a VST3 / AU / Standalone plug-in for macOS (Apple Sili
   - Proposes settings, renders your vocal through the real chain, measures the result and refines it (4 passes).
   - Shows a **Match Quality** score (0–100) with six part scores.
   - **Intensity** re-blends the last match live, from 0 % (your settings before matching) to 100 %.
+- **Preset from a reference alone** (load only a REFERENCE VOCAL and press MATCH):
+  - A modelled untreated vocal stands in for yours. It is synthesised (source-filter model, textbook vowel formants), sings the reference's own pitch range and sits at -20 LUFS. Match then moves that model toward the reference.
+  - EQ: compared in broad 1-octave bands, one broad bell, limited to ±6 dB. From one recording the singer's natural tone and the applied EQ cannot be separated, so this EQ is "the reference minus an average voice". Over several synthetic voices it centres on flat, but a single voice can pull it up to the limit.
+  - Reverb: measured from what is left 100–300 ms after phrases end, with the noise floor subtracted; mix found by rendering until the model has the same tail; decay from the tail's slope. Reverb that is hidden under continuous singing cannot be measured.
+  - Hard Auto-Tune: detected when at least 72 % of sung frames sit within 12 cents of a semitone, then Auto-Tune is set to 100 %, 0 ms. It can miss: two of our own hard-tuned synthetic test vocals scored 63 % and 39 %. Light correction cannot be told from accurate singing.
+  - Also set: compressor, de-esser, output level (for a -20 LUFS input), key / scale. Not estimated: saturation, doubler, chorus, delay, width and pitch shift (left as they were).
+  - A dialog lists each decision with its measurement and offers Save As. It is one undo step, blends with Intensity, and respects locks. Load your vocal later and press MATCH for a real match to your voice.
+  - Tested on synthetic voices only (`VocalMatcherTests --refpreset`): a known chain (+6 dB at 9 kHz, compression, 25 % / 1.8 s reverb, +3 dB) was found as +9.1 dB more 10k-vs-1k tilt, reverb 23 % / 1.7 s; a dry take through the preset landed within 0.1 dB LUFS of the processed reference. Not yet checked on real commercial vocals.
 - **AUTO MIX** (needs only your vocal):
   - Measures the recording: noise floor, sung level, loudness, lowest notes, a 1/12-octave spectrum of the sung parts, mud / boom / harshness / presence / air against the vocal's own spectral trend, narrow resonances, sibilance level and frequency, dynamics.
   - Sets gate, low cut, EQ cuts and boosts, de-esser, compressor, saturation, effects and output level from those measurements with documented rules (`Source/core/AutoMix.cpp`).
@@ -203,7 +211,7 @@ Notes:
 | `Source/PluginProcessor.*` | Host parameters, undo, presets, slots, locks, sources, background match, state |
 | `Source/PluginStudio.cpp` | Standalone studio: recording to WAV, takes, session folder, resampling, export |
 | `Source/PluginEditor.*`, `Source/ui/` | Editor: theme and fonts, knobs and controls, panels, Studio panel; standalone device bridge |
-| `Tests/VocalMatcherTests.cpp` | DSP, parity, pitch, real-time, robustness, preset and CPU tests; `--match` on two files; `--pitchreport [FILE]` prints detailed pitch-engine measurements; `--automix FILE [STYLE CHAR FX]` prints Auto Mix's decisions for a file; `--beat FILE` prints a beat's tempo / key / loudness; `--studio` runs the studio engine tests |
+| `Tests/VocalMatcherTests.cpp` | DSP, parity, pitch, real-time, robustness, preset and CPU tests; `--match` on two files; `--pitchreport [FILE]` prints detailed pitch-engine measurements; `--automix FILE [STYLE CHAR FX]` prints Auto Mix's decisions for a file; `--beat FILE` prints a beat's tempo / key / loudness; `--studio` runs the studio engine tests; `--refpreset [FILE]` tests the preset-from-reference (or prints its notes for a file) |
 | `Tests/AppTests.cpp` | Plug-in self-test and editor snapshots |
 | `Resources/fonts/` | Inter and JetBrains Mono (SIL Open Font License, see `OFL-*.txt`) |
 | `test-audio/` | Synthetic test vocals |

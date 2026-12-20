@@ -34,6 +34,7 @@ add_library(VMCore STATIC
     Source/core/Match.cpp
     Source/core/AutoMix.cpp
     Source/core/Beat.cpp
+    Source/core/RefPreset.cpp
     Source/core/Studio.cpp)
 target_include_directories(VMCore PUBLIC Source)
 set_target_properties(VMCore PROPERTIES POSITION_INDEPENDENT_CODE ON)

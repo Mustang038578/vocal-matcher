@@ -24,6 +24,7 @@ public:
     virtual void openStudio() = 0;
     virtual void closeStudio() = 0;
     virtual bool isStudioOpen() const = 0;
+    virtual void showReferencePresetNotes() = 0;   // notes of the last preset made from a reference alone, with Save As
 };
 
 //==============================================================================
