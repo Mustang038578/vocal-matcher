@@ -287,11 +287,25 @@ Features analyze (const AudioData& input, bool withPitch)
     {
         // phrase tails on 10 ms frames
         const size_t h = (size_t) std::max (1L, std::lround (0.01 * fs));
+        // measured in a 200 Hz - 2 kHz band: reverb decays faster at high frequencies, so the full-band slope
+        // would depend on how bright the voice is, not only on the reverb
+        std::vector<double> band (n);
+        {
+            const double aL = std::exp (-2 * kPi * 2000 / fs), aH = std::exp (-2 * kPi * 200 / fs);
+            double l1 = 0, l2 = 0, hp = 0;
+            for (size_t i = 0; i < n; ++i)
+            {
+                l1 = (1 - aL) * x[i] + aL * l1;
+                l2 = (1 - aL) * l1 + aL * l2;
+                hp = (1 - aH) * l2 + aH * hp;
+                band[i] = l2 - hp;
+            }
+        }
         std::vector<double> L;
         for (size_t st = 0; st + h <= n; st += h)
         {
             double e = 0;
-            for (size_t i = st; i < st + h; ++i) e += (double) x[i] * x[i];
+            for (size_t i = st; i < st + h; ++i) e += band[i] * band[i];
             L.push_back (10 * std::log10 (e / (double) h + 1e-20));
         }
         auto pmean = [&] (size_t a, size_t b) { double e = 0; for (size_t k = a; k < b; ++k) e += std::pow (10.0, L[k] / 10); return 10 * std::log10 (e / (double) (b - a) + 1e-20); };
@@ -312,9 +326,33 @@ Features analyze (const AudioData& input, bool withPitch)
             bool end = true;
             for (size_t k = j + 3; k <= j + 40 && end; ++k) if (L[k] > lv - 6) end = false;
             if (! end) continue;
-            const double t1 = excess (j + 10, j + 20, lv), t2 = excess (j + 20, j + 30, lv);
-            tails.push_back (excess (j + 10, j + 30, lv) - lv);
-            slopes.push_back ((t1 - t2) / 0.1);
+            // a reverb tail keeps falling; a quieter next note holds or starts with an onset: not a phrase end
+            for (size_t k = j + 5; k <= j + 40 && end; ++k) if (L[k] > pmean (k - 4, k) + 4) end = false;
+            const double tail = excess (j + 10, j + 30, lv) - lv;
+            if (end && tail > -40)
+            {
+                // a tail falls steadily: each 100 ms segment below the one before, never rising (a burst after silence does)
+                const double e0 = excess (j + 3, j + 10, lv), e1 = excess (j + 10, j + 20, lv), e2 = excess (j + 20, j + 30, lv), e3 = excess (j + 30, j + 40, lv);
+                if (e1 > e0 + 1 || e2 > e1 + 1 || e3 > e2 + 1 || e1 - e3 < 2) end = false;
+                // and it fades: a drop of more than 10 dB in one 10 ms frame while still loud is a sound stopping (a held note), not reverb
+                for (size_t k = j + 5; k <= j + 40 && end; ++k) if (L[k - 1] > lv - 50 && L[k] < L[k - 1] - 10) end = false;
+            }
+            if (! end) continue;
+            tails.push_back (tail);
+            // decay rate: least-squares line through the floor-corrected level, 100-400 ms after the end
+            {
+                double sx = 0, sy = 0, sxx = 0, sxy = 0;
+                int cnt = 0;
+                for (size_t k = j + 10; k < j + 40; k += 2)
+                {
+                    const double y = excess (k, k + 2, lv);
+                    if (y < lv - 70) break;   // reached the floor
+                    const double xx = 0.01 * (double) (k - j);
+                    sx += xx; sy += y; sxx += xx * xx; sxy += xx * y; ++cnt;
+                }
+                const double den = cnt * sxx - sx * sx;
+                slopes.push_back (cnt >= 5 && den > 0 ? -(cnt * sxy - sx * sy) / den : 0.0);
+            }
             j += 40;
         }
         F.phraseEnds = (int) tails.size();

@@ -1827,7 +1827,7 @@ static void testRefPreset()
     const Features mf = analyze (m, true);
     check (mf.valid && mf.hasPitch && mf.medianHz > 130 * 0.95 && mf.medianHz < 330 * 1.05,
            "modelled vocal sings in the requested range (median " + f1 (mf.medianHz) + " Hz, 5-95% " + f1 (mf.lowHz) + "-" + f1 (mf.highHz) + ")");
-    check (std::abs (mf.lufs + 20) < 0.5 && mf.peakDb < -2, "modelled vocal at -20 LUFS (" + f1 (mf.lufs) + "), peak " + f1 (mf.peakDb) + " dBFS");
+    check (std::abs (mf.lufs + 20) < 0.5 && mf.peakDb < -0.5, "modelled vocal at -20 LUFS (" + f1 (mf.lufs) + "), peak " + f1 (mf.peakDb) + " dBFS");
     std::cout << "  info  modelled vocal: crest " << f1 (mf.crestDb) << " dB, dynamics " << f1 (mf.dynamicsDb) << " dB, centroid " << f1 (mf.centroidHz)
               << " Hz, sibilance peak " << f1 (mf.sibilancePeakDb) << " dB, rt60 " << f1 (mf.rt60Estimate) << " s, voiced " << f1 (100 * mf.voicedRatio) << "%\n";
     const AudioData mHigh = makeNeutralVocal (fs, 230, 560, 12.0, 3);
@@ -1888,6 +1888,7 @@ static void testRefPreset()
         const double revP = p[reverb_on] > 0.5f ? p[reverb_mix] : 0.0, revD = q[reverb_on] > 0.5f ? q[reverb_mix] : 0.0;
         check (revP > revD + 4, name + ": added reverb found (" + f1 (revP) + "% vs " + f1 (revD) + "% for the dry reference; 25%, 1.8 s was added, decay found "
                + f1 (p[reverb_decay]) + " s)");
+        check (revD == 0, name + ": no reverb added for the dry reference");
         // the preset expects a vocal at about -20 LUFS (like the model): bring the singer's take there first
         AudioData take = singer;
         {

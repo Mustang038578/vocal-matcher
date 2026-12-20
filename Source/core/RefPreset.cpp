@@ -80,9 +80,21 @@ AudioData makeNeutralVocal (double fs, double lowHz, double highHz, double secon
 
 AudioData makeNeutralVocal (double fs, const std::array<double, 11>& f0Quantiles, double seconds, uint32_t seed)
 {
+    // std::mt19937 is the same everywhere, but the standard distributions are not (libc++, libstdc++ and MSVC
+    // differ), so uniform and Gaussian draws are made here: the model voice, and the preset, are identical on every platform
     std::mt19937 rng (seed);
-    std::uniform_real_distribution<double> uni (0.0, 1.0);
-    std::normal_distribution<double> gauss (0.0, 1.0);
+    auto uni = [] (std::mt19937& r) { return ((double) r() + 0.5) / 4294967296.0; };
+    bool haveSpare = false;
+    double spare = 0;
+    auto gauss = [&uni, &haveSpare, &spare] (std::mt19937& r)
+    {
+        if (haveSpare) { haveSpare = false; return spare; }
+        const double u1 = uni (r), u2 = uni (r);
+        const double mag = std::sqrt (-2.0 * std::log (u1));
+        spare = mag * std::sin (2.0 * kPi * u2);
+        haveSpare = true;
+        return mag * std::cos (2.0 * kPi * u2);
+    };
     // pitch distribution in MIDI notes (inverse CDF from the quantiles)
     std::array<double, 11> qm {};
     const bool haveQ = f0Quantiles[0] > 50 && f0Quantiles[10] > f0Quantiles[0];
@@ -116,7 +128,11 @@ AudioData makeNeutralVocal (double fs, const std::array<double, 11>& f0Quantiles
         while (t < pEnd - 0.2)
         {
             Note nt;
-            const double len = std::min (pEnd - t, 0.22 + 0.6 * uni (rng) * uni (rng) + (uni (rng) < 0.15 ? 0.6 : 0.0));
+            // one draw per statement: the order of draws inside one expression is unspecified in C++
+            const double u1 = uni (rng);
+            const double u2 = uni (rng);
+            const double u3 = uni (rng);
+            const double len = std::min (pEnd - t, 0.22 + 0.6 * u1 * u2 + (u3 < 0.15 ? 0.6 : 0.0));
             nt.start = (size_t) (t * fs);
             nt.len = (size_t) (len * fs);
             // drawn from the pitch distribution, kept near the previous note half of the time (melodic steps)
@@ -240,7 +256,7 @@ AudioData makeNeutralVocal (double fs, const std::array<double, 11>& f0Quantiles
     double g = std::isfinite (l) ? std::pow (10.0, (-20.0 - l) / 20) : 1.0;
     float pk = 0;
     for (float v : y) pk = std::max (pk, std::abs (v));
-    if (pk * g > 0.7) g = 0.7 / pk;
+    if (pk * g > 0.95) g = 0.95 / pk;
     const double nf = std::pow (10.0, -72.0 / 20);
     for (auto& v : y) v = (float) (v * g + nf * gauss (rng));
     return out;
@@ -282,22 +298,40 @@ RefPresetResult runReferencePreset (const AudioData& ref, const ParamSet& curren
         ParamSet dry = prop;
         dry[reverb_on] = 0;
         const Features dryF = analyze (renderOffline (model, dry), false);
-        if (dryF.phraseEnds >= 3 && rf.phraseTailDb > dryF.phraseTailDb + 12)
+        if (dryF.phraseEnds >= 3 && rf.phraseTailDb > std::max (dryF.phraseTailDb, -60.0) + 12)
         {
-            const double decay = rf.phraseTailSlopeDbPerS > 1 ? clampd (60 / rf.phraseTailSlopeDbPerS, 0.4, 4.0) : 1.5;
             prop[reverb_on] = 1;
+            // decay: the reverb's Decay setting is not exactly RT60, so it is calibrated by rendering: find the
+            // setting whose tail falls as fast as the reference's (the slope hardly depends on the mix)
+            double decay = 1.5;
+            if (rf.phraseTailSlopeDbPerS > 1)
+            {
+                double lo = std::log (0.4), hi = std::log (4.0);
+                prop[reverb_mix] = 15;
+                for (int it = 0; it < 6 && ! aborted(); ++it)
+                {
+                    const double mid = 0.5 * (lo + hi);
+                    prop[reverb_decay] = (float) std::exp (mid);
+                    const Features t = analyze (renderOffline (model, prop), false);
+                    if (t.phraseEnds < 3) { hi = mid; continue; }
+                    (t.phraseTailSlopeDbPerS > rf.phraseTailSlopeDbPerS ? lo : hi) = mid;   // falls faster than the reference: longer decay
+                }
+                decay = std::exp (0.5 * (lo + hi));
+            }
             prop[reverb_decay] = (float) decay;
-            double a = 0, b = 60, tail = dryF.phraseTailDb;
+            // mix: the level that gives the reference's tail; a render so wet that no phrase end is found counts as too wet
+            double a = 0, b = 60;
             for (int it = 0; it < 7 && ! aborted(); ++it)
             {
                 const double mid = 0.5 * (a + b);
                 prop[reverb_mix] = (float) mid;
-                tail = analyze (renderOffline (model, prop), false).phraseTailDb;
-                (tail < rf.phraseTailDb ? a : b) = mid;
+                const Features t = analyze (renderOffline (model, prop), false);
+                (t.phraseEnds >= 3 && t.phraseTailDb < rf.phraseTailDb ? a : b) = mid;
             }
             prop[reverb_mix] = (float) std::round (0.5 * (a + b));
+            if (prop[reverb_mix] < 1) prop[reverb_on] = 0;
             n.push_back ("Reverb: the reference keeps ringing after phrases end (" + fmt (rf.phraseTailDb, 1) + " dB 100-300 ms after the voice stops, "
-                         "a dry voice measures " + fmt (dryF.phraseTailDb, 1) + " dB). Reverb on, decay " + fmt (decay, 1) + " s from the tail's slope, mix "
+                         "a dry voice measures " + fmt (dryF.phraseTailDb, 1) + " dB). Reverb on, decay " + fmt (decay, 1) + " s to give the same slope, mix "
                          + fmt (prop[reverb_mix], 0) + "% to give the same tail.");
         }
         else
