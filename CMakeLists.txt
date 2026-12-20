@@ -76,6 +76,11 @@ juce_add_plugin(VocalMatcher
     AU_MAIN_TYPE kAudioUnitType_Effect
     VST3_CATEGORIES Fx Pitch Dynamics Reverb
     HARDENED_RUNTIME_ENABLED TRUE
+    # The standalone studio records from the microphone: macOS needs the usage text and, with the
+    # hardened runtime, the audio-input entitlement, or the input is silent.
+    HARDENED_RUNTIME_OPTIONS com.apple.security.device.audio-input
+    MICROPHONE_PERMISSION_ENABLED TRUE
+    MICROPHONE_PERMISSION_TEXT "Vocal Matcher records your vocal in the standalone studio."
     NEEDS_WEB_BROWSER FALSE
     NEEDS_CURL FALSE)
 

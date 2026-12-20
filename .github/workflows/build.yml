@@ -60,10 +60,22 @@ jobs:
       - name: Sign (ad-hoc) and check architectures
         run: |
           A="build/VocalMatcher_artefacts/Release"
-          for b in "$A/VST3/Vocal Matcher.vst3" "$A/AU/Vocal Matcher.component" "$A/Standalone/Vocal Matcher.app"; do
+          for b in "$A/VST3/Vocal Matcher.vst3" "$A/AU/Vocal Matcher.component"; do
             codesign --force --deep --sign - "$b"
             codesign --verify --deep --strict "$b"
           done
+          # Standalone: hardened runtime + microphone entitlement (the studio records from the mic)
+          cat > "$RUNNER_TEMP/standalone.entitlements" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict><key>com.apple.security.device.audio-input</key><true/></dict></plist>
+          PLIST
+          S="$A/Standalone/Vocal Matcher.app"
+          codesign --force --deep --sign - --options runtime --entitlements "$RUNNER_TEMP/standalone.entitlements" "$S"
+          codesign --verify --deep --strict "$S"
+          codesign -d --entitlements - "$S" 2>&1 | tee "$RUNNER_TEMP/ent.txt"
+          grep -q "com.apple.security.device.audio-input" "$RUNNER_TEMP/ent.txt"
+          /usr/libexec/PlistBuddy -c "Print :NSMicrophoneUsageDescription" "$S/Contents/Info.plist"
           lipo -info "$A/VST3/Vocal Matcher.vst3/Contents/MacOS/Vocal Matcher"
           lipo -info "$A/AU/Vocal Matcher.component/Contents/MacOS/Vocal Matcher"
           lipo -info "$A/Standalone/Vocal Matcher.app/Contents/MacOS/Vocal Matcher"
